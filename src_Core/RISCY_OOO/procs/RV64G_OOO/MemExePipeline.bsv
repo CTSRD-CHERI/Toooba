@@ -132,6 +132,7 @@ typedef struct {
     Bool misaligned;
     Bool capStore;
     Bool allowCapLoad;
+    Maybe#(Bool) rvyLoadMutable;
     Maybe#(CSR_XCapCause) capException;
     Maybe#(BoundsCheck) check;
 `ifdef KONATA
@@ -530,7 +531,6 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         if(x.regs.src1 matches tagged Valid .src1 &&& src1 != 0) begin
             rVal1 <- readRFBypass(src1, regsReady.src1, inIfc.rf_rd1(src1), bypassWire);
         end
-        if (x.ddc_offset) rVal1 = setAddr(ddc, getAddr(rVal1)).value;
 
         // get rVal2 (check bypass)
         CapPipe rVal2 = nullCap;
@@ -539,8 +539,22 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         end
 
         // get virtual addr & St/Sc/Amo data
-        CapPipe vaddr = modifyOffset(rVal1, signExtend(x.imm), True).value;
+        CapPipe vaddr;
+        if (x.cap_checks.rvy_cap_memory) begin
+            let addr = getAddr(rVal1) + signExtend(x.imm);
+            if (x.ddc_offset) rVal1 = ddc;
+            vaddr = setAddrUnsafe(rVal1, addr);
+        end else begin
+            if (x.ddc_offset) rVal1 = setAddr(ddc, getAddr(rVal1)).value;
+            vaddr = modifyOffset(rVal1, signExtend(x.imm), True).value;
+        end
         CapPipe data = rVal2;
+        if (x.cap_checks.rvy_cap_memory) begin
+            let auth = getHardPerms(rVal1);
+            Bool allowStoreTag = auth.permitCap &&
+                                 (auth.permissionStoreLevel != 0 || getHardPerms(data).capabilityLevel != 0);
+            data = setValidCap(data, isValidCap(data) && allowStoreTag);
+        end
         MemTaggedData toMemData = unpack(pack(toMem(data)));
 
 `ifdef RVFI
@@ -563,7 +577,8 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         if(x.ldstq_tag matches tagged St .stTag) begin
             MemTaggedData d = x.mem_func == Amo ? toMemData : shiftData; // XXX don't shift for AMO
             // do cap level check
-            if(getHardPerms(data).capabilityLevel < (~getHardPerms(vaddr).permissionStoreLevel)) begin
+            if (!x.cap_checks.rvy_cap_memory &&
+                getHardPerms(data).capabilityLevel < (~getHardPerms(vaddr).permissionStoreLevel)) begin
 		        d.tag = False;
 	        end
             lsq.updateData(stTag, d);
@@ -587,7 +602,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
                 tag: x.tag,
                 ldstq_tag: x.ldstq_tag,
                 rVal1: rVal1,
-                rVal2: rVal2,
+                rVal2: data,
                 vaddr: vaddr,
                 cap_checks: x.cap_checks,
                 origBE: origBE,
@@ -643,6 +658,8 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
 `else
                 allowCapLoad: getHardPerms(x.rVal1).permitLoadCap && x.origBE == DataMemAccess(unpack(~0)),
 `endif
+                rvyLoadMutable: x.cap_checks.rvy_cap_memory ?
+                                Valid(getHardPerms(x.rVal1).permitLoadMutable) : Invalid,
                 capException: capChecksMem(x.rVal1, x.rVal2, x.cap_checks, x.mem_func, x.origBE),
                 check: prepareBoundsCheck(x.rVal1, x.rVal2, almightyCap/*ToDo: pcc*/,
                                           ddc, getAddr(x.vaddr), accessByteCount, x.cap_checks)
@@ -678,10 +695,10 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         if(!isValid(cause) && x.misaligned) begin
             case(x.mem_func)
                 Ld, Lr: begin
-                    cause = Valid(Exception(excLoadAddrMisaligned));
+                    cause = Valid(Exception(isValid(x.rvyLoadMutable) ? excLoadAccessFault : excLoadAddrMisaligned));
                 end
                 default: begin
-                    cause = Valid(Exception(excStoreAddrMisaligned));
+                    cause = Valid(Exception(isValid(x.rvyLoadMutable) ? excStoreAccessFault : excStoreAddrMisaligned));
                 end
             endcase
         end
@@ -769,7 +786,8 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
 `endif
         // update LSQ
         LSQUpdateAddrResult updRes <- lsq.updateAddr(
-            x.ldstq_tag, cause, x.allowCapLoad && allowCapPTE, paddr, isMMIO, x.shiftedBE, getHardPerms(x.vaddr).permitElevateLevel
+            x.ldstq_tag, cause, x.allowCapLoad && allowCapPTE, paddr, isMMIO, x.shiftedBE, getHardPerms(x.vaddr).permitElevateLevel,
+            x.rvyLoadMutable
         );
 
         // issue non-MMIO Ld which has no exception and is not waiting for
@@ -901,13 +919,30 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         if(verbose) $display("%t : ", $time, rule_name, " ", fshow(tag), "; ", fshow(data), "; ", fshow(res));
         if(res.dst matches tagged Valid .dst) begin
             CapPipe dataUnpacked = fromMem(unpack(pack(res.data)));
-            if(!res.elevate) begin
-                let hp = getHardPerms(dataUnpacked);
-                hp.capabilityLevel = 0;
-                if(getKind(dataUnpacked) == UNSEALED) hp.permitElevateLevel = False;
-                dataUnpacked = setHardPerms(dataUnpacked, hp);
+            if (res.rvyLoadMutable matches tagged Valid .allowMutable) begin
+                dataUnpacked = setValidCap(dataUnpacked, res.allowCap && isValidCap(dataUnpacked));
+                if (isValidCap(dataUnpacked)) begin
+                    if (!res.elevate)
+                        dataUnpacked = clearCapabilityLevel(dataUnpacked);
+                    if (getKind(dataUnpacked) == UNSEALED &&
+                        hasLegalHardPerms(dataUnpacked) && hasLegalIntMode(dataUnpacked) &&
+                        (!allowMutable || !res.elevate)) begin
+                        let hp = getHardPerms(dataUnpacked);
+                        hp.permitStore = hp.permitStore && allowMutable;
+                        hp.permitLoadMutable = hp.permitLoadMutable && allowMutable;
+                        hp.permitElevateLevel = hp.permitElevateLevel && res.elevate;
+                        dataUnpacked = setHardPerms(dataUnpacked, hp);
+                    end
+                end
+            end else begin
+                if (!res.elevate) begin
+                    let hp = getHardPerms(dataUnpacked);
+                    hp.capabilityLevel = 0;
+                    if (getKind(dataUnpacked) == UNSEALED) hp.permitElevateLevel = False;
+                    dataUnpacked = setHardPerms(dataUnpacked, hp);
+                end
+                dataUnpacked = setValidCap(dataUnpacked, res.allowCap && isValidCap(dataUnpacked));
             end
-            dataUnpacked = setValidCap(dataUnpacked, res.allowCap && isValidCap(dataUnpacked));
             inIfc.writeRegFile(dst.indx, dataUnpacked);
 
 `ifdef INCLUDE_TANDEM_VERIF

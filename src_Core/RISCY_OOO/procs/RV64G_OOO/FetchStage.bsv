@@ -815,7 +815,7 @@ module mkFetchStage(FetchStage);
             kinfos[i] = Valid (tagged SingleFrag ( KSingleFrag{ cuid: fromMaybe(?,frags[i]).u_id}));
 `endif
             new_pick = tagged Valid fetch2_2_instC(frag,
-                                                   fv_decode_C (misa, misa_mxl_64, frag.pc.cap_mode, frag.inst_frag),
+                                                   fv_decode_C (misa, misa_mxl_64, cap_mode, frag.inst_frag),
                                                    zeroExtend(frag.inst_frag),
                                                    cap_mode);
          end

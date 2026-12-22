@@ -573,6 +573,25 @@ function DecodeResult decode(Instruction inst, Bool cap_mode);
                 regs.src1 = Valid(tagged Gpr (sealEntry ? rs2 : rs1));
                 regs.src2 = sealEntry ? Invalid : Valid(tagged Gpr rs2);
                 dInst.capFunc = CapModify(modify.Valid);
+            end else if (funct3 == f3_LY || funct3 == f3_SY) begin
+                Bool isLoad = funct3 == f3_LY;
+                legalInst = !cap_mode || rs1 != 0;
+                dInst.iType = isLoad ? Ld : St;
+                dInst.execFunc = tagged Mem MemInst {
+                    mem_func: isLoad ? Ld : St,
+                    amo_func: None,
+                    unsignedLd: False,
+                    byteOrTagEn: DataMemAccess(replicate(True)),
+                    aq: False,
+                    rl: False,
+                    reg_bounds: cap_mode
+                };
+                regs.dst = isLoad ? Valid(tagged Gpr rd) : Invalid;
+                regs.src1 = Valid(tagged Gpr rs1);
+                regs.src2 = isLoad ? Invalid : Valid(tagged Gpr rs2);
+                dInst.imm = Valid(isLoad ? immI : immS);
+                dInst.capChecks = memCapChecks(cap_mode);
+                dInst.capChecks.rvy_cap_memory = True;
             end else if (funct3 == 3'b100) begin
                 legalInst = True;
                 dInst.iType = Cap;

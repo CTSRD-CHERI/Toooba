@@ -669,6 +669,7 @@ typedef struct {
 `undef CAP_CHECK_FIELD
 
     Bool check_enable;
+    Bool rvy_cap_memory;
     CheckAuthoritySrc check_authority_src;
     CheckLowSrc check_low_src;
     CheckHighSrc check_high_src;

@@ -96,7 +96,7 @@ function Maybe#(CSR_XCapCause) capChecksMem(CapPipe auth, CapPipe data, CapCheck
         Amo:    tuple2(True, True);
     endcase;
     Bool storeValidCap = isStore && isValidCap(data) && byteOrTagEn == DataMemAccess(replicate(True));
-    if      (!isValidCap(auth))
+    if      (!isValidCap(auth) || (toCheck.rvy_cap_memory && !isLegal(auth)))
         result = eAuth(cheriExcTagViolation);
     else if (getKind(auth) != UNSEALED)
         result = eAuth(cheriExcSealViolation);
@@ -111,7 +111,7 @@ function Maybe#(CSR_XCapCause) capChecksMem(CapPipe auth, CapPipe data, CapCheck
     else if (isStore && !getHardPerms(auth).permitStore)
         result = eAuth(cheriExcPermitWViolation);
 `ifdef ZCHERI
-    else if (storeValidCap && !(getHardPerms(auth).permitStore && getHardPerms(auth).permitCap))
+    else if (storeValidCap && !toCheck.rvy_cap_memory && !getHardPerms(auth).permitCap)
 `else
     else if (storeValidCap && !getHardPerms(auth).permitStoreCap)
 `endif

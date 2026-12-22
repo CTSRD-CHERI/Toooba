@@ -307,6 +307,7 @@ typedef struct {
 `endif
     MemTaggedData data;
     Bool elevate;
+    Maybe#(Bool) rvyLoadMutable;
 } LSQRespLdResult deriving(Bits, Eq, FShow);
 
 typedef struct {
@@ -377,7 +378,8 @@ interface SplitLSQ;
     method ActionValue#(LSQUpdateAddrResult) updateAddr(
         LdStQTag lsqTag, Maybe#(Trap) fault,
         // below are only meaningful wen fault is Invalid
-        Bool allowCap, Addr paddr, Bool isMMIO, ByteOrTagEn shiftedBE, Bool elevate
+        Bool allowCap, Addr paddr, Bool isMMIO, ByteOrTagEn shiftedBE, Bool elevate,
+        Maybe#(Bool) rvyLoadMutable
     );
     // Issue a load, and remove dependence on this load issue.
     method ActionValue#(LSQIssueLdResult) issueLd(
@@ -664,6 +666,7 @@ module mkSplitLSQ(SplitLSQ);
     Vector#(LdQSize, Reg#(ByteOrTagEn))             ld_byteOrTagEn     <- replicateM(mkConfigRegU);
     Vector#(LdQSize, Reg#(Bool))                    ld_allowCap        <- replicateM(mkConfigRegU);
     Vector#(LdQSize, Reg#(Bool))                    ld_elevate         <- replicateM(mkConfigRegU);
+    Vector#(LdQSize, Reg#(Maybe#(Bool)))            ld_rvyLoadMutable <- replicateM(mkConfigRegU);
     Vector#(LdQSize, Reg#(Bool))                    ld_acq             <- replicateM(mkConfigRegU);
     Vector#(LdQSize, Reg#(Bool))                    ld_rel             <- replicateM(mkConfigRegU);
     Vector#(LdQSize, Reg#(Maybe#(PhyDst)))          ld_dst             <- replicateM(mkConfigRegU);
@@ -1512,7 +1515,7 @@ module mkSplitLSQ(SplitLSQ);
     method ActionValue#(LSQUpdateAddrResult) updateAddr(
         LdStQTag lsqTag, Maybe#(Trap) fault,
         Bool allowCap, Addr pa, Bool mmio, ByteOrTagEn shift_be,
-        Bool elevate
+        Bool elevate, Maybe#(Bool) rvyLoadMutable
     ) if (!wrongSpec_conflict);
         // index vec for vector functions
         Vector#(LdQSize, LdQTag) idxVec = genWith(fromInteger);
@@ -1556,6 +1559,7 @@ module mkSplitLSQ(SplitLSQ);
             ld_paddr_updAddr[tag] <= pa;
             ld_allowCap[tag] <= allowCap;
             ld_elevate[tag] <= elevate;
+            ld_rvyLoadMutable[tag] <= rvyLoadMutable;
             ld_isMMIO_updAddr[tag] <= mmio;
             ld_shiftedBE_updAddr[tag] <= shift_be;
 
@@ -1978,7 +1982,8 @@ module mkSplitLSQ(SplitLSQ);
             instTag: ld_instTag [t],    // For recording Ld data in ROB
 `endif
             data: ?,
-            elevate: False
+            elevate: False,
+            rvyLoadMutable: Invalid
         };
         if(ld_waitWPResp_resp[t]) begin
             ld_waitWPResp_resp[t] <= False;
@@ -2008,6 +2013,7 @@ module mkSplitLSQ(SplitLSQ);
             let is32BitLd = bEn matches tagged DataMemAccess .bEnData &&& (bEnData[3] && !bEnData[7]) ? True : False;
             res.allowCap = allowCap;
             res.elevate = elevate;
+            res.rvyLoadMutable = ld_rvyLoadMutable[t];
             res.dst = ld_dst[t];
             if (dst.Valid.isFpuReg && is32BitLd)
                res.data = fv_nanbox_MemTaggedData(

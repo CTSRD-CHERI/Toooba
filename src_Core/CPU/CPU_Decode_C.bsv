@@ -240,7 +240,7 @@ function Tuple2 #(Bool, Instr) fv_decode_C_LQSP (MISA  misa, Bit #(2)  xl, Bool 
                        && (cap_enc));
 
       RegName rs1   = reg_sp;
-      let     instr = mkInstr_I_type (zeroExtend (offset),  rs1,  f3_LQ,  rd,  op_MISC_MEM);
+      let     instr = mkInstr_I_type (zeroExtend (offset),  rs1,  f3_LY,  rd,  op_RVY);
 
       return tuple2 (is_legal, instr);
    end
@@ -348,7 +348,7 @@ function Tuple2 #(Bool, Instr) fv_decode_C_SQSP (MISA  misa,  Bit #(2)  xl, Bool
                        && (cap_enc));
 
       RegName   rs1   = reg_sp;
-      let       instr = mkInstr_S_type (zeroExtend (offset), rs2, rs1, f3_SQ, op_STORE);
+      let       instr = mkInstr_S_type (zeroExtend (offset), rs2, rs1, f3_SY, op_RVY);
 
       return tuple2 (is_legal, instr);
    end
@@ -452,7 +452,7 @@ function Tuple2 #(Bool, Instr) fv_decode_C_LQ (MISA  misa,  Bit #(2)  xl, Bool c
                        && (xl == misa_mxl_64)
                        && (cap_enc));
 
-      let     instr = mkInstr_I_type (zeroExtend (offset),  rs1,  f3_LQ,  rd,  op_MISC_MEM);
+      let     instr = mkInstr_I_type (zeroExtend (offset),  rs1,  f3_LY,  rd,  op_RVY);
 
       return tuple2 (is_legal, instr);
    end
@@ -554,7 +554,7 @@ function Tuple2 #(Bool, Instr) fv_decode_C_SQ (MISA  misa,  Bit #(2)  xl, Bool c
                        && (xl == misa_mxl_64)
                        && (cap_enc));
 
-      let instr = mkInstr_S_type (zeroExtend (offset), rs2, rs1, f3_SQ, op_STORE);
+      let instr = mkInstr_S_type (zeroExtend (offset), rs2, rs1, f3_SY, op_RVY);
       
       return tuple2 (is_legal, instr);
    end
