@@ -358,6 +358,10 @@ typedef union tagged {
     void ClearTag;
     void FromPtr;
 `endif
+    void SetRVYAddr;
+    void SetRVYMode;
+    void ClearRVYPerms;
+    void SealRVYEntry;
     void CZeroEqz;
     void CZeroNez;
 } CapModifyFunc deriving(Bits, Eq, FShow);

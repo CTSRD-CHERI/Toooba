@@ -262,6 +262,40 @@ function CapPipe clearTagIf(CapPipe a, Bool cond);
     return setValidCap(a, isValidCap(a) && !cond);
 endfunction
 
+// The permission-report format shared by YPERMR and YPERMC.
+function Bit#(24) rvyPerms(CapPipe a);
+    Bool legal = isLegal(a);
+    HardPerms hard = legal ? getHardPerms(a) : unpack(0);
+    SoftPerms soft = legal ? getSoftPerms(a) : 0;
+    return {5'b11111, pack(hard.permitLoad), pack(hard.permitExecute),
+            pack(hard.accessSysRegs), 6'b111111, soft, pack(hard.permitCap),
+            pack(hard.capabilityLevel), pack(hard.permissionStoreLevel),
+            pack(hard.permitElevateLevel), pack(hard.permitLoadMutable),
+            pack(hard.permitStore)};
+endfunction
+
+function CapPipe clearRVYPerms(CapPipe a, Data mask);
+    Bit#(24) kept = rvyPerms(a) & ~truncate(mask);
+    HardPerms hard = HardPerms {
+        permitLoad: unpack(kept[18]),
+        permitExecute: unpack(kept[17]),
+        accessSysRegs: unpack(kept[16]),
+        permitCap: unpack(kept[5]),
+        capabilityLevel: unpack(kept[4]),
+        permissionStoreLevel: unpack(kept[3]),
+        permitElevateLevel: unpack(kept[2]),
+        permitLoadMutable: unpack(kept[1]),
+        permitStore: unpack(kept[0])
+    };
+    CapPipe result = setSoftPerms(setHardPerms(a, hard), kept[9:6]);
+    HardPerms oldHard = getHardPerms(a);
+    HardPerms newHard = getHardPerms(result);
+    // Clearing the capability level alone can preserve the tag of a sentry.
+    oldHard.capabilityLevel = newHard.capabilityLevel;
+    Bool changed = oldHard != newHard || getSoftPerms(a) != getSoftPerms(result);
+    return clearTagIf(result, !isLegal(a) || (getKind(a) != UNSEALED && changed));
+endfunction
+
 (* noinline *)
 function CapPipe capModify(CapPipe a, CapPipe b, CapModifyFunc func);
     let a_mut = setValidCap(a, isValidCap(a) && getKind(a) == UNSEALED);
@@ -303,6 +337,18 @@ function CapPipe capModify(CapPipe a, CapPipe b, CapModifyFunc func);
                 setPerms(a_mut, pack(getPerms(a)) & truncate(getAddr(b)));
             tagged SetFlags               :
                 setIntMode(a_mut, getAddr(b)[0]!=0); // XXX Sense swapped for legacy SetFlags
+            tagged SetRVYAddr             :
+                clearTagIf(setAddr(a_mut, getAddr(b)).value, !isLegal(a));
+            tagged SetRVYMode             : begin
+                Bool reject = getKind(a) != UNSEALED || !isLegal(a);
+                let result = !reject && getHardPerms(a).permitExecute ?
+                             setIntMode(a, unpack(getAddr(b)[0])) : a;
+                clearTagIf(result, reject);
+            end
+            tagged ClearRVYPerms          :
+                clearRVYPerms(a, getAddr(b));
+            tagged SealRVYEntry           :
+                setKind(clearTagIf(a_mut, !isLegal(a)), SENTRY);
             tagged CZeroEqz               :
                 ((getAddr(b) == 0) ? nullCap : a);
             tagged CZeroNez               :
@@ -368,15 +414,8 @@ function Data capInspect(CapPipe a, CapPipe b, CapInspectFunc func);
                end
                tagged GetRVYMode             :
                    zeroExtend(pack(isLegal(a) && getIntMode(a)));
-               tagged GetRVYPerms            : begin
-                   HardPerms hard = isLegal(a) ? getHardPerms(a) : unpack(0);
-                   Bit#(4) soft = isLegal(a) ? truncate(getSoftPerms(a)) : 0;
-                   zeroExtend({5'b11111, pack(hard.permitLoad), pack(hard.permitExecute),
-                               pack(hard.accessSysRegs), 6'b111111, soft, pack(hard.permitCap),
-                               pack(hard.capabilityLevel), pack(hard.permissionStoreLevel),
-                               pack(hard.permitElevateLevel), pack(hard.permitLoadMutable),
-                               pack(hard.permitStore)});
-               end
+               tagged GetRVYPerms            :
+                   zeroExtend(rvyPerms(a));
 `ifdef CHERI_ISAV9
                tagged GetAddr                :
                    getAddr(a);
