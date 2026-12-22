@@ -20,3 +20,4 @@
 `Opcode(Jalr,    7'b1100111)
 `Opcode(Jal,     7'b1101111)
 `Opcode(System,  7'b1110011)
+`Opcode(RVY,     7'b1111011)

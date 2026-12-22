@@ -904,8 +904,7 @@ Bit#(3) fnCADDI     = 3'b010;
 Bit#(7) opCapInspect     = 7'b0001000;
 Bit#(7) opCapArith       = 7'b0000110;
 Bit#(7) opCapBoundsZero  = 7'b0000111;
-Bit#(7) opMSWCap         = 7'b0001001;
-Bit#(7) opMSWInt         = 7'b0001010;
+Bit#(7) fn7YMode         = 7'b0101011;
 
 //MiscMem
 Bit#(3) fnFENCE  = 3'b000;

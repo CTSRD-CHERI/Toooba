@@ -48,15 +48,13 @@ import ISA_Decls_CHERI::*;
 Bit#(3) memWU   = 3'b110;
 
 function Maybe#(Bool) decodeCapModeswInst(Instruction inst);
-    let ret = Invalid;
-    if (inst[24:0] == {5'b00000, 5'b00000, 3'b001, 5'b00000, opcOp.opc}) begin
-        ret = case (inst[31:25])
-            opMSWCap:
-                Valid(True);
-            opMSWInt:
-                Valid(False);
-            default:
-                Invalid;
+    Maybe#(Bool) ret = Invalid;
+    if (inst[31:25] == fn7YMode &&
+        inst[19:0] == {5'b00000, 3'b000, 5'b00000, opcRVY.opc}) begin
+        ret = case (inst[24:20])
+            5'b00000: Valid(True);
+            5'b00001: Valid(False);
+            default: Invalid;
         endcase;
     end
     return ret;
@@ -527,11 +525,29 @@ function DecodeResult decode(Instruction inst, Bool cap_mode);
                     regs.src1 = Valid(tagged Gpr rs1);
                     regs.src2 = Valid(tagged Gpr rs2);
                 end
-                opMSWCap, opMSWInt: begin
-                    legalInst = isValid(modesw_inst);
-                    dInst.iType = Nop; // Handled in fetch stage
-                end
             endcase
+        end
+
+        opcRVY: begin
+            if (isValid(modesw_inst)) begin
+                legalInst = True;
+                dInst.iType = Nop; // Handled in fetch stage
+            end else if (funct3 == 3'b000 && funct7 == 7'b0000011) begin
+                // A zero rs2 selects YMV, which copies even sealed capabilities.
+                legalInst = True;
+                dInst.iType = Cap;
+                regs.dst = Valid(tagged Gpr rd);
+                regs.src1 = Valid(tagged Gpr rs1);
+                regs.src2 = rs2 == 0 ? Invalid : Valid(tagged Gpr rs2);
+                dInst.capFunc = CapModify(rs2 == 0 ? Move : ModifyOffset(IncOffset));
+            end else if (funct3 == 3'b100) begin
+                legalInst = True;
+                dInst.iType = Cap;
+                regs.dst = Valid(tagged Gpr rd);
+                regs.src1 = Valid(tagged Gpr rs1);
+                dInst.imm = Valid(immI);
+                dInst.capFunc = CapModify(ModifyOffset(IncOffset));
+            end
         end
 
         opcOp32: begin
