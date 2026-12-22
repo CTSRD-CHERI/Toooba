@@ -540,6 +540,30 @@ function DecodeResult decode(Instruction inst, Bool cap_mode);
                 regs.src1 = Valid(tagged Gpr rs1);
                 regs.src2 = rs2 == 0 ? Invalid : Valid(tagged Gpr rs2);
                 dInst.capFunc = CapModify(rs2 == 0 ? Move : ModifyOffset(IncOffset));
+            end else if (funct3 == 3'b000 && funct7 == 7'b1111010) begin
+                Maybe#(CapInspectFunc) inspect = case (rs2)
+                    5'b00000: Valid(GetRVYBase);
+                    5'b00001: Valid(GetRVYPerms);
+                    5'b00010: Valid(GetRVYTop);
+                    5'b00011: Valid(GetRVYLength);
+                    5'b00100: Valid(GetTag);
+                    5'b00101: Valid(GetType);
+                    5'b00110: Valid(GetRVYMode);
+                    5'b00111: Valid(GetHigh);
+                    default: Invalid;
+                endcase;
+                legalInst = isValid(inspect);
+                dInst.iType = Cap;
+                regs.dst = Valid(tagged Gpr rd);
+                regs.src1 = Valid(tagged Gpr rs1);
+                dInst.capFunc = CapInspect(inspect.Valid);
+            end else if (funct3 == 3'b000 && (funct7 == 7'b0000001 || funct7 == 7'b0001011)) begin
+                legalInst = True;
+                dInst.iType = Cap;
+                regs.dst = Valid(tagged Gpr rd);
+                regs.src1 = Valid(tagged Gpr rs1);
+                regs.src2 = Valid(tagged Gpr rs2);
+                dInst.capFunc = CapModify(funct7 == 7'b0000001 ? SetHigh : SetAddr(Src2Addr));
             end else if (funct3 == 3'b100) begin
                 legalInst = True;
                 dInst.iType = Cap;

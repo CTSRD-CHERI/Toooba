@@ -372,6 +372,11 @@ typedef union tagged {
     void GetFlags;
     void GetPerm;
     void GetHigh;
+    void GetRVYBase;
+    void GetRVYTop;
+    void GetRVYLength;
+    void GetRVYMode;
+    void GetRVYPerms;
 `ifdef CHERI_ISAV9
     void GetAddr;
     void GetOffset;

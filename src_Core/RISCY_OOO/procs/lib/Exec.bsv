@@ -356,6 +356,27 @@ function Data capInspect(CapPipe a, CapPipe b, CapInspectFunc func);
                    zeroExtend(getPerms(a));
                tagged GetHigh                :
                    zeroExtend(tpl_2(toMem(a))[127:64]);
+               tagged GetRVYBase             :
+                   isLegal(a) ? getBase(a) : 0;
+               tagged GetRVYTop              : begin
+                   let top = getTop(a);
+                   isLegal(a) ? (msb(top) == 1 ? maxBound : truncate(top)) : 0;
+               end
+               tagged GetRVYLength           : begin
+                   Bit#(65) length = getTop(a) - zeroExtend(getBase(a));
+                   isLegal(a) ? (msb(length) == 1 ? maxBound : truncate(length)) : 0;
+               end
+               tagged GetRVYMode             :
+                   zeroExtend(pack(isLegal(a) && getIntMode(a)));
+               tagged GetRVYPerms            : begin
+                   HardPerms hard = isLegal(a) ? getHardPerms(a) : unpack(0);
+                   Bit#(4) soft = isLegal(a) ? truncate(getSoftPerms(a)) : 0;
+                   zeroExtend({5'b11111, pack(hard.permitLoad), pack(hard.permitExecute),
+                               pack(hard.accessSysRegs), 6'b111111, soft, pack(hard.permitCap),
+                               pack(hard.capabilityLevel), pack(hard.permissionStoreLevel),
+                               pack(hard.permitElevateLevel), pack(hard.permitLoadMutable),
+                               pack(hard.permitStore)});
+               end
 `ifdef CHERI_ISAV9
                tagged GetAddr                :
                    getAddr(a);
