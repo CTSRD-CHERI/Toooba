@@ -47,6 +47,18 @@ import ISA_Decls_CHERI::*;
 
 Bit#(3) memWU   = 3'b110;
 
+// YBNDSWI encodes the lengths 1–255, then multiples of 8 and 16.
+function ImmData decodeRVYBoundsImm(Bit#(9) encoded);
+    if (encoded == 0)
+        return 4096;
+    else if (encoded[8] == 0)
+        return zeroExtend(encoded[7:0]);
+    else if (encoded[7:5] == 0)
+        return zeroExtend({1'b1, encoded[3:0], encoded[4], 3'b000});
+    else
+        return zeroExtend({encoded[7:0], 4'b0000});
+endfunction
+
 function Maybe#(Bool) decodeCapModeswInst(Instruction inst);
     Maybe#(Bool) ret = Invalid;
     if (inst[31:25] == fn7YMode &&
@@ -562,16 +574,20 @@ function DecodeResult decode(Instruction inst, Bool cap_mode);
                     7'b0000001: Valid(SetHigh);
                     7'b0001011: Valid(SetRVYAddr);
                     7'b0010011: Valid(ClearRVYPerms);
+                    7'b0011011: Valid(SetRVYBounds(True));
+                    7'b0100011: Valid(SetRVYBounds(False));
+                    7'b1111000: rs2 == 0 ? Valid(SetBounds(CRAM)) : Invalid;
                     7'b0010111: rs1 == 0 ? Valid(SealRVYEntry) : Invalid;
                     fn7YMode: rd != 0 ? Valid(SetRVYMode) : Invalid;
                     default: Invalid;
                 endcase;
                 Bool sealEntry = funct7 == 7'b0010111;
+                Bool alignmentMask = funct7 == 7'b1111000;
                 legalInst = isValid(modify);
                 dInst.iType = Cap;
                 regs.dst = Valid(tagged Gpr rd);
-                regs.src1 = Valid(tagged Gpr (sealEntry ? rs2 : rs1));
-                regs.src2 = sealEntry ? Invalid : Valid(tagged Gpr rs2);
+                regs.src1 = Valid(tagged Gpr (alignmentMask ? 0 : sealEntry ? rs2 : rs1));
+                regs.src2 = sealEntry ? Invalid : Valid(tagged Gpr (alignmentMask ? rs1 : rs2));
                 dInst.capFunc = CapModify(modify.Valid);
             end else if (funct3 == f3_LY || funct3 == f3_SY || funct3 == f3_RVY_AMO) begin
                 Bool isAtomic = funct3 == f3_RVY_AMO;
@@ -610,6 +626,13 @@ function DecodeResult decode(Instruction inst, Bool cap_mode);
                 regs.src1 = Valid(tagged Gpr rs1);
                 dInst.imm = Valid(immI);
                 dInst.capFunc = CapModify(ModifyOffset(IncOffset));
+            end else if (funct3 == 3'b101 && inst[31:29] == 3'b111) begin
+                legalInst = True;
+                dInst.iType = Cap;
+                regs.dst = Valid(tagged Gpr rd);
+                regs.src1 = Valid(tagged Gpr rs1);
+                dInst.imm = Valid(decodeRVYBoundsImm(inst[28:20]));
+                dInst.capFunc = CapModify(SetRVYBounds(True));
             end
         end
 

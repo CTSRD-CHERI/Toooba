@@ -321,6 +321,16 @@ function CapPipe capModify(CapPipe a, CapPipe b, CapModifyFunc func);
 `endif
             tagged SetBounds .boundsOp    :
                 setBoundsALU(a_mut, getAddr(b), boundsOp);
+            tagged SetRVYBounds .requireExact : begin
+                Data base = getAddr(a);
+                Data length = getAddr(b);
+                let bounds = setBoundsCombined(a, length);
+                Bit#(65) top = zeroExtend(base) + zeroExtend(length);
+                Bool valid = isValidCap(a) && getKind(a) == UNSEALED && isLegal(a) &&
+                             base >= getBase(a) && top <= getTop(a) &&
+                             isLegal(bounds.cap) && (!requireExact || bounds.exact);
+                setValidCap(bounds.cap, valid);
+            end
             tagged SpecialRW .scrAccess   :
                 (scrAccess.capRead ? b : nullWithAddr(getAddr(b)));
             tagged SetAddr .addrSource    :

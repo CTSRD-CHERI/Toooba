@@ -343,6 +343,7 @@ typedef enum {
 typedef union tagged {
     ModifyOffsetFunc ModifyOffset;
     SetBoundsFunc SetBounds;
+    Bool SetRVYBounds; // True requires exact bounds.
     SpecialRWAccess SpecialRW;
     AddrSource SetAddr;
     void SealEntry;
