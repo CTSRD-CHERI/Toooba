@@ -538,8 +538,14 @@ module mkCsrFile #(Data hartid)(CsrFile);
     Reg#(Data) mtval2_csr = concatReg4 (readOnlyReg(44'b0), mtval2_type, readOnlyReg(12'b0), mtval2_cause);
     // Capability cause register
     Reg#(Data) mseccfg_csr <- mkReadOnlyReg(64'b1000);
-    Reg#(Data) menvcfg_csr <- mkReadOnlyReg(64'h1 << 28);
-    Reg#(Data) senvcfg_csr <- mkReadOnlyReg(64'h1 << 28);
+    // RVY register accesses are enabled in all privilege modes.
+    // Fences already order I/O and memory together, and Zicbom is absent.
+    Data envcfg_y = 64'h1 << 9;
+    Reg#(Bit#(63)) envcfg_fixed = readOnlyReg(truncateLSB(envcfg_y));
+    Reg#(Bit#(1)) menvcfg_fiom <- mkCsrReg(0);
+    Reg#(Bit#(1)) senvcfg_fiom <- mkCsrReg(0);
+    Reg#(Data) menvcfg_csr = concatReg2(envcfg_fixed, menvcfg_fiom);
+    Reg#(Data) senvcfg_csr = concatReg2(envcfg_fixed, senvcfg_fiom);
     // mip
     Vector#(4, Reg#(Bit#(1))) external_int_pend_vec = replicate(readOnlyReg(0));
     external_int_pend_vec[prvU] <- mkCsrReg(0);
@@ -985,6 +991,8 @@ module mkCsrFile #(Data hartid)(CsrFile);
       Bit #(16) asid   = zeroExtend (x_asid);
       return (
          case (csr)
+            csrAddrMENVCFG, csrAddrSENVCFG: envcfg_y | (x & 1);
+
             // Machine CSRs
             csrAddrMISA:      {getXLBits, 36'b0, getExtensionBits(isa)};
             csrAddrMVENDORID: 0;
