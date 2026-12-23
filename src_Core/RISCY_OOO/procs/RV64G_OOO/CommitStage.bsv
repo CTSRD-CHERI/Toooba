@@ -230,6 +230,7 @@ function Maybe#(RVFI_DII_Execution#(DataSz,DataSz)) genRVFI(ToReorderBuffer rot,
     Addr addr = 0;
     Data data = 0;
     Data wdata = 0;
+    Maybe#(Data) amoReadData = Invalid;
     ByteEn rmask = replicate(False);
     ByteEn wmask = replicate(False);
     Bit#(5) rd = 0;
@@ -258,6 +259,11 @@ function Maybe#(RVFI_DII_Execution#(DataSz,DataSz)) genRVFI(ToReorderBuffer rot,
                         wmask = rot.traceBundle.memByteEn;
                         wdata = rot.traceBundle.regWriteData;
                         if (rot.iType == Sc) data = rot.traceBundle.memByteEn[0] ? 0:1;
+                        if (rot.iType == Amo && rot.orig_inst[6:0] == op_RVY) begin
+                            wdata = rot.traceBundle.amoWriteData;
+                            rmask = rot.traceBundle.memByteEn;
+                            amoReadData = Valid(rot.traceBundle.regWriteData);
+                        end
                     end
                 endcase
             end
@@ -287,7 +293,7 @@ function Maybe#(RVFI_DII_Execution#(DataSz,DataSz)) genRVFI(ToReorderBuffer rot,
         rvfi_mem_addr: addr,
         rvfi_mem_rmask: pack(rmask),
         rvfi_mem_wmask: pack(wmask),
-        rvfi_mem_rdata: data
+        rvfi_mem_rdata: fromMaybe(data, amoReadData)
     };
 endfunction
 `endif

@@ -461,6 +461,7 @@ module mkAluExePipeline#(AluExeInput inIfc)(AluExePipeline);
 `ifdef RVFI
                 traceBundle: ExtraTraceBundle{
                     regWriteData: getAddr(exec_result.data),
+                    amoWriteData: ?,
                     memByteEn: replicate(False)
                 },
 `endif

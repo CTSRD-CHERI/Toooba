@@ -74,6 +74,7 @@ typedef union tagged {
 `ifdef RVFI
 typedef struct {
     Data regWriteData;
+    Data amoWriteData;
     ByteEn memByteEn;
 } ExtraTraceBundle deriving(Bits, Eq, FShow);
 `endif

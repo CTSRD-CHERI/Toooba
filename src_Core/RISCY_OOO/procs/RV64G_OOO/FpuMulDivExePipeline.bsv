@@ -316,7 +316,7 @@ module mkFpuMulDivExePipeline#(FpuMulDivExeInput inIfc)(FpuMulDivExePipeline);
 `endif
                               fflags
 `ifdef RVFI
-                              , ExtraTraceBundle{regWriteData: data, memByteEn: ?}
+                              , ExtraTraceBundle{regWriteData: data, amoWriteData: ?, memByteEn: ?}
 `endif
         );
         // since FPU op has no spec tag, this doFinish rule is ordered before

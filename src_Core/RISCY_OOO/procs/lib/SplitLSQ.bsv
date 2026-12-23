@@ -65,6 +65,7 @@ export LdStalledBy(..);
 export LSQIssueLdResult(..);
 export LSQIssueLdInfo(..);
 export LSQRespLdResult(..);
+export CapLoadPermissions(..);
 export LSQHitInfo(..);
 export SplitLSQ(..);
 export mkSplitLSQ;
@@ -299,15 +300,19 @@ typedef struct {
 } LSQIssueLdInfo deriving(Bits, Eq, FShow);
 
 typedef struct {
+    Bool allowTag;
+    Bool allowLoadGlobal;
+    Maybe#(Bool) rvyLoadMutable;
+} CapLoadPermissions deriving(Bits, Eq, FShow);
+
+typedef struct {
     Bool wrongPath;
     Maybe#(PhyDst) dst;
-    Bool allowCap;
+    CapLoadPermissions capLoadPerms;
 `ifdef INCLUDE_TANDEM_VERIF
     InstTag instTag;    // For recording Ld data in ROB
 `endif
     MemTaggedData data;
-    Bool elevate;
-    Maybe#(Bool) rvyLoadMutable;
 } LSQRespLdResult deriving(Bits, Eq, FShow);
 
 typedef struct {
@@ -328,7 +333,7 @@ typedef struct {
     Bool               isMMIO;
     ByteOrTagEn        shiftedBE;
     Maybe#(Trap)       fault;
-    Bool               allowCap;
+    CapLoadPermissions capLoadPerms;
     Maybe#(LdKilledBy) killed;
 } LdQDeqEntry deriving (Bits, Eq, FShow);
 
@@ -343,7 +348,7 @@ typedef struct {
     Bool              isMMIO;
     MemDataByteEn     shiftedBE;
     MemTaggedData     stData;
-    Bool              allowCapAmoLd;
+    CapLoadPermissions capLoadPerms;
     Maybe#(Trap)      fault;
     Bit#(16)          pcHash;
 } StQDeqEntry deriving (Bits, Eq, FShow);
@@ -378,8 +383,7 @@ interface SplitLSQ;
     method ActionValue#(LSQUpdateAddrResult) updateAddr(
         LdStQTag lsqTag, Maybe#(Trap) fault,
         // below are only meaningful wen fault is Invalid
-        Bool allowCap, Addr paddr, Bool isMMIO, ByteOrTagEn shiftedBE, Bool elevate,
-        Maybe#(Bool) rvyLoadMutable
+        CapLoadPermissions capLoadPerms, Addr paddr, Bool isMMIO, ByteOrTagEn shiftedBE
     );
     // Issue a load, and remove dependence on this load issue.
     method ActionValue#(LSQIssueLdResult) issueLd(
@@ -664,9 +668,7 @@ module mkSplitLSQ(SplitLSQ);
     Vector#(LdQSize, Reg#(LdQMemFunc))              ld_memFunc         <- replicateM(mkConfigRegU);
     Vector#(LdQSize, Reg#(Bool))                    ld_unsigned        <- replicateM(mkConfigRegU);
     Vector#(LdQSize, Reg#(ByteOrTagEn))             ld_byteOrTagEn     <- replicateM(mkConfigRegU);
-    Vector#(LdQSize, Reg#(Bool))                    ld_allowCap        <- replicateM(mkConfigRegU);
-    Vector#(LdQSize, Reg#(Bool))                    ld_elevate         <- replicateM(mkConfigRegU);
-    Vector#(LdQSize, Reg#(Maybe#(Bool)))            ld_rvyLoadMutable <- replicateM(mkConfigRegU);
+    Vector#(LdQSize, Reg#(CapLoadPermissions))      ld_capLoadPerms    <- replicateM(mkConfigRegU);
     Vector#(LdQSize, Reg#(Bool))                    ld_acq             <- replicateM(mkConfigRegU);
     Vector#(LdQSize, Reg#(Bool))                    ld_rel             <- replicateM(mkConfigRegU);
     Vector#(LdQSize, Reg#(Maybe#(PhyDst)))          ld_dst             <- replicateM(mkConfigRegU);
@@ -862,7 +864,7 @@ module mkSplitLSQ(SplitLSQ);
     Vector#(StQSize, Ehr#(2, MemDataByteEn))        st_shiftedBE <- replicateM(mkEhr(?));
     Vector#(StQSize, Ehr#(1, MemTaggedData))        st_stData    <- replicateM(mkEhr(?));
     Vector#(StQSize, Ehr#(2, Maybe#(Trap)))         st_fault     <- replicateM(mkEhr(?));
-    Vector#(StQSize, Ehr#(2, Bool))                 st_allowCapAmoLd <- replicateM(mkEhr(?));
+    Vector#(StQSize, Ehr#(2, CapLoadPermissions))   st_capLoadPerms <- replicateM(mkEhr(?));
     Vector#(StQSize, Ehr#(2, Bool))                 st_computed  <- replicateM(mkEhr(?));
     Vector#(StQSize, Ehr#(2, Bool))                 st_verified  <- replicateM(mkEhr(?));
     Vector#(StQSize, Ehr#(2, SpecBits))             st_specBits  <- replicateM(mkEhr(?));
@@ -902,9 +904,9 @@ module mkSplitLSQ(SplitLSQ);
     let st_fault_deqSt   = getVEhrPort(st_fault, 1);
     let st_fault_enq     = getVEhrPort(st_fault, 1); // write
 
-    let st_allowCapAmoLd_updAddr = getVEhrPort(st_allowCapAmoLd, 0); // write
-    let st_allowCapAmoLd_deqSt   = getVEhrPort(st_allowCapAmoLd, 1);
-    let st_allowCapAmoLd_enq     = getVEhrPort(st_allowCapAmoLd, 1); // write
+    let st_capLoadPerms_updAddr = getVEhrPort(st_capLoadPerms, 0); // write
+    let st_capLoadPerms_deqSt   = getVEhrPort(st_capLoadPerms, 1);
+    let st_capLoadPerms_enq     = getVEhrPort(st_capLoadPerms, 1); // write
 
     let st_computed_verify  = getVEhrPort(st_computed, 0);
     let st_computed_updAddr = getVEhrPort(st_computed, 0); // write
@@ -1496,7 +1498,7 @@ module mkSplitLSQ(SplitLSQ);
         st_dst[st_enqP] <= dst;
         st_fault_enq[st_enqP] <= Invalid;
         st_pcHash[st_enqP] <= pcHash;
-        st_allowCapAmoLd_enq[st_enqP] <= False;
+        st_capLoadPerms_enq[st_enqP] <= unpack(0);
         st_computed_enq[st_enqP] <= False;
         st_verified_enq[st_enqP] <= False;
         st_specBits_enq[st_enqP] <= spec_bits;
@@ -1514,8 +1516,7 @@ module mkSplitLSQ(SplitLSQ);
 
     method ActionValue#(LSQUpdateAddrResult) updateAddr(
         LdStQTag lsqTag, Maybe#(Trap) fault,
-        Bool allowCap, Addr pa, Bool mmio, ByteOrTagEn shift_be,
-        Bool elevate, Maybe#(Bool) rvyLoadMutable
+        CapLoadPermissions capLoadPerms, Addr pa, Bool mmio, ByteOrTagEn shift_be
     ) if (!wrongSpec_conflict);
         // index vec for vector functions
         Vector#(LdQSize, LdQTag) idxVec = genWith(fromInteger);
@@ -1557,9 +1558,7 @@ module mkSplitLSQ(SplitLSQ);
             ld_fault_updAddr[tag] <= fault;
             ld_computed_updAddr[tag] <= !isValid(fault);
             ld_paddr_updAddr[tag] <= pa;
-            ld_allowCap[tag] <= allowCap;
-            ld_elevate[tag] <= elevate;
-            ld_rvyLoadMutable[tag] <= rvyLoadMutable;
+            ld_capLoadPerms[tag] <= capLoadPerms;
             ld_isMMIO_updAddr[tag] <= mmio;
             ld_shiftedBE_updAddr[tag] <= shift_be;
 
@@ -1588,7 +1587,7 @@ module mkSplitLSQ(SplitLSQ);
             // write fault, computed paddr, shift be. NOTE computed is
             // true only when no fault.
             st_fault_updAddr[tag] <= fault;
-            st_allowCapAmoLd_updAddr[tag] <= allowCap;
+            st_capLoadPerms_updAddr[tag] <= capLoadPerms;
             st_computed_updAddr[tag] <= !isValid(fault);
             st_paddr_updAddr[tag] <= pa;
             st_isMMIO_updAddr[tag] <= mmio;
@@ -1977,13 +1976,11 @@ module mkSplitLSQ(SplitLSQ);
         let res = LSQRespLdResult {
             wrongPath: False,
             dst: Invalid,
-            allowCap: False,
+            capLoadPerms: unpack(0),
 `ifdef INCLUDE_TANDEM_VERIF
             instTag: ld_instTag [t],    // For recording Ld data in ROB
 `endif
-            data: ?,
-            elevate: False,
-            rvyLoadMutable: Invalid
+            data: ?
         };
         if(ld_waitWPResp_resp[t]) begin
             ld_waitWPResp_resp[t] <= False;
@@ -2007,13 +2004,9 @@ module mkSplitLSQ(SplitLSQ);
             // In that case, the data needs to be nanboxed before writing to
             // the register files as the Toooba FPR is 64-bit
             let bEn = ld_byteOrTagEn[t];
-            let allowCap = ld_allowCap[t];
-            let elevate = ld_elevate[t];
             let dst = ld_dst[t];
             let is32BitLd = bEn matches tagged DataMemAccess .bEnData &&& (bEnData[3] && !bEnData[7]) ? True : False;
-            res.allowCap = allowCap;
-            res.elevate = elevate;
-            res.rvyLoadMutable = ld_rvyLoadMutable[t];
+            res.capLoadPerms = ld_capLoadPerms[t];
             res.dst = ld_dst[t];
             if (dst.Valid.isFpuReg && is32BitLd)
                res.data = fv_nanbox_MemTaggedData(
@@ -2046,7 +2039,7 @@ module mkSplitLSQ(SplitLSQ);
             isMMIO: ld_isMMIO_deqLd[deqP],
             shiftedBE: ld_shiftedBE_deqLd[deqP],
             fault: ld_fault_deqLd[deqP],
-            allowCap: ld_allowCap[deqP],
+            capLoadPerms: ld_capLoadPerms[deqP],
             killed: ld_killed_deqLd[deqP]
         };
     endmethod
@@ -2105,7 +2098,7 @@ module mkSplitLSQ(SplitLSQ);
             isMMIO: st_isMMIO_deqSt[deqP],
             shiftedBE: st_shiftedBE_deqSt[deqP],
             stData: st_stData_deqSt[deqP],
-            allowCapAmoLd: st_allowCapAmoLd_deqSt[deqP],
+            capLoadPerms: st_capLoadPerms_deqSt[deqP],
             fault: st_fault_deqSt[deqP],
             pcHash: st_pcHash[deqP]
         };

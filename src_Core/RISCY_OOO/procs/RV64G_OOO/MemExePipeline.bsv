@@ -756,6 +756,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
                                           access_at_commit, non_mmio_st_done
 `ifdef RVFI
                                           , ExtraTraceBundle{
+                                              amoWriteData: ?,
                                               regWriteData: memData[pack(x.ldstq_tag)],
                                               memByteEn: unpack(truncate(pack(x.shiftedBE.DataMemAccess) >> getAddr(x.vaddr)[3:0]))
                                           }
@@ -785,9 +786,13 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         $fflush;
 `endif
         // update LSQ
+        CapLoadPermissions capLoadPerms = CapLoadPermissions {
+            allowTag: x.allowCapLoad && allowCapPTE,
+            allowLoadGlobal: getHardPerms(x.vaddr).permitElevateLevel,
+            rvyLoadMutable: x.rvyLoadMutable
+        };
         LSQUpdateAddrResult updRes <- lsq.updateAddr(
-            x.ldstq_tag, cause, x.allowCapLoad && allowCapPTE, paddr, isMMIO, x.shiftedBE, getHardPerms(x.vaddr).permitElevateLevel,
-            x.rvyLoadMutable
+            x.ldstq_tag, cause, capLoadPerms, paddr, isMMIO, x.shiftedBE
         );
 
         // issue non-MMIO Ld which has no exception and is not waiting for
@@ -912,6 +917,24 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         doIssueLd(info, False);
     endrule
 
+    // The tag is filtered before any permissions on the loaded capability.
+    function CapPipe applyCapLoadPermissions(CapPipe cap, CapLoadPermissions perms);
+        cap = setValidCap(cap, perms.allowTag && isValidCap(cap));
+        if (perms.rvyLoadMutable matches tagged Valid .allowMutable &&& isValidCap(cap)) begin
+            if (!perms.allowLoadGlobal)
+                cap = clearCapabilityLevel(cap);
+            if (getKind(cap) == UNSEALED && hasLegalHardPerms(cap) && hasLegalIntMode(cap) &&
+                (!allowMutable || !perms.allowLoadGlobal)) begin
+                let hp = getHardPerms(cap);
+                hp.permitStore = hp.permitStore && allowMutable;
+                hp.permitLoadMutable = hp.permitLoadMutable && allowMutable;
+                hp.permitElevateLevel = hp.permitElevateLevel && perms.allowLoadGlobal;
+                cap = setHardPerms(cap, hp);
+            end
+        end
+        return cap;
+    endfunction
+
     // handle load resp
     function Action doRespLd(LdQTag tag, MemTaggedData data, String rule_name);
     action
@@ -919,30 +942,13 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         if(verbose) $display("%t : ", $time, rule_name, " ", fshow(tag), "; ", fshow(data), "; ", fshow(res));
         if(res.dst matches tagged Valid .dst) begin
             CapPipe dataUnpacked = fromMem(unpack(pack(res.data)));
-            if (res.rvyLoadMutable matches tagged Valid .allowMutable) begin
-                dataUnpacked = setValidCap(dataUnpacked, res.allowCap && isValidCap(dataUnpacked));
-                if (isValidCap(dataUnpacked)) begin
-                    if (!res.elevate)
-                        dataUnpacked = clearCapabilityLevel(dataUnpacked);
-                    if (getKind(dataUnpacked) == UNSEALED &&
-                        hasLegalHardPerms(dataUnpacked) && hasLegalIntMode(dataUnpacked) &&
-                        (!allowMutable || !res.elevate)) begin
-                        let hp = getHardPerms(dataUnpacked);
-                        hp.permitStore = hp.permitStore && allowMutable;
-                        hp.permitLoadMutable = hp.permitLoadMutable && allowMutable;
-                        hp.permitElevateLevel = hp.permitElevateLevel && res.elevate;
-                        dataUnpacked = setHardPerms(dataUnpacked, hp);
-                    end
-                end
-            end else begin
-                if (!res.elevate) begin
-                    let hp = getHardPerms(dataUnpacked);
-                    hp.capabilityLevel = 0;
-                    if (getKind(dataUnpacked) == UNSEALED) hp.permitElevateLevel = False;
-                    dataUnpacked = setHardPerms(dataUnpacked, hp);
-                end
-                dataUnpacked = setValidCap(dataUnpacked, res.allowCap && isValidCap(dataUnpacked));
+            if (!isValid(res.capLoadPerms.rvyLoadMutable) && !res.capLoadPerms.allowLoadGlobal) begin
+                let hp = getHardPerms(dataUnpacked);
+                hp.capabilityLevel = 0;
+                if (getKind(dataUnpacked) == UNSEALED) hp.permitElevateLevel = False;
+                dataUnpacked = setHardPerms(dataUnpacked, hp);
             end
+            dataUnpacked = applyCapLoadPermissions(dataUnpacked, res.capLoadPerms);
             inIfc.writeRegFile(dst.indx, dataUnpacked);
 
 `ifdef INCLUDE_TANDEM_VERIF
@@ -994,6 +1000,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         inIfc.rob_setExecuted_deqLSQ(lsqDeqLd.instTag, lsqDeqLd.fault, Invalid
 `ifdef RVFI
             , ExtraTraceBundle{
+                amoWriteData: ?,
                 regWriteData: memData[pack(lsqDeqIdx)],
                 memByteEn: replicate(False)
             }
@@ -1016,6 +1023,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         inIfc.rob_setExecuted_deqLSQ(lsqDeqLd.instTag, Invalid, lsqDeqLd.killed
 `ifdef RVFI
             , ExtraTraceBundle{
+                amoWriteData: ?,
                 regWriteData: memData[pack(lsqDeqIdx)],
                 memByteEn: unpack(truncate(pack(lsqDeqLd.shiftedBE) >> lsqDeqLd.paddr[3:0]))
             }
@@ -1108,7 +1116,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         // write reg file & set ROB as Executed & wakeup rs
         if(lsqDeqLd.dst matches tagged Valid .dst) begin
             CapPipe dataUnpacked = fromMem(unpack(pack(resp)));
-            dataUnpacked = setValidCap(dataUnpacked, lsqDeqLd.allowCap && isValidCap(dataUnpacked));
+            dataUnpacked = applyCapLoadPermissions(dataUnpacked, lsqDeqLd.capLoadPerms);
             inIfc.writeRegFile(dst.indx, dataUnpacked);
             inIfc.setRegReadyAggr_mem(dst.indx);
 `ifdef INCLUDE_TANDEM_VERIF
@@ -1121,6 +1129,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
             Invalid
 `ifdef RVFI
             , ExtraTraceBundle{
+                amoWriteData: ?,
                 regWriteData: truncate(pack(resp)), // TODO use fromMem?
                 memByteEn: unpack(truncate(pack(lsqDeqLd.shiftedBE) >> lsqDeqLd.paddr[3:0]))
             }
@@ -1199,7 +1208,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         // write reg file & wakeup rs (this wakeup is late but MMIO is rare) & set ROB as Executed
         if(lsqDeqLd.dst matches tagged Valid .dst) begin
             CapPipe dataUnpacked = fromMem(tuple2(resp.tag,unpack(pack(resp.data))));
-            dataUnpacked = setValidCap(dataUnpacked, lsqDeqLd.allowCap && isValidCap(dataUnpacked));
+            dataUnpacked = applyCapLoadPermissions(dataUnpacked, lsqDeqLd.capLoadPerms);
             inIfc.writeRegFile(dst.indx, dataUnpacked);
             inIfc.setRegReadyAggr_mem(dst.indx);
 `ifdef INCLUDE_TANDEM_VERIF
@@ -1209,6 +1218,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         inIfc.rob_setExecuted_deqLSQ(lsqDeqLd.instTag, Invalid, Invalid
 `ifdef RVFI
             , ExtraTraceBundle{
+                amoWriteData: ?,
                 regWriteData: truncate(pack(resp)), // TODO use fromMem?
                 memByteEn: unpack(truncate(pack(lsqDeqLd.shiftedBE) >> lsqDeqLd.paddr[3:0]))
             }
@@ -1241,6 +1251,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         inIfc.rob_setExecuted_deqLSQ(lsqDeqLd.instTag, Valid(Exception(excLoadAccessFault)), Invalid
 `ifdef RVFI
             , ExtraTraceBundle{
+                amoWriteData: ?,
                 regWriteData: memData[pack(lsqDeqIdx)],
                 memByteEn: replicate(False)
             }
@@ -1261,6 +1272,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         inIfc.rob_setExecuted_deqLSQ(lsqDeqSt.instTag, lsqDeqSt.fault, Invalid
 `ifdef RVFI
             , ExtraTraceBundle{
+                amoWriteData: ?,
                 regWriteData: truncate(pack(lsqDeqSt.stData)), // TODO use fromMem?
                 memByteEn: replicate(False)
             }
@@ -1352,6 +1364,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         inIfc.rob_setExecuted_deqLSQ(lsqDeqSt.instTag, Invalid, Invalid
 `ifdef RVFI
             , ExtraTraceBundle{
+                amoWriteData: ?,
                 regWriteData: truncate(pack(lsqDeqSt.stData)), // TODO use fromMem ?
                 memByteEn: replicate(False)
             }
@@ -1451,7 +1464,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         // write reg file & set ROB as Executed & wake up rs
         if(lsqDeqSt.dst matches tagged Valid .dst) begin
             CapPipe dataUnpacked = fromMem(tuple2(resp.tag, pack(resp.data)));
-            dataUnpacked = setValidCap(dataUnpacked, lsqDeqSt.allowCapAmoLd && isValidCap(dataUnpacked));
+            dataUnpacked = applyCapLoadPermissions(dataUnpacked, lsqDeqSt.capLoadPerms);
             inIfc.writeRegFile(dst.indx, dataUnpacked);
             inIfc.setRegReadyAggr_mem(dst.indx);
 `ifdef INCLUDE_TANDEM_VERIF
@@ -1462,7 +1475,9 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         inIfc.rob_setExecuted_deqLSQ(lsqDeqSt.instTag, Invalid, Invalid
 `ifdef RVFI
             , ExtraTraceBundle{
-                regWriteData: truncate(pack(lsqDeqSt.stData)), // No space for register store value; have to infer from byte enables?
+                regWriteData: (lsqDeqSt.memFunc == Amo && isValid(lsqDeqSt.capLoadPerms.rvyLoadMutable))
+                              ? truncate(pack(resp)) : truncate(pack(lsqDeqSt.stData)),
+                amoWriteData: truncate(pack(lsqDeqSt.stData)),
                 memByteEn: scFail ? replicate(False):unpack(truncate(pack(lsqDeqSt.shiftedBE) >> lsqDeqSt.paddr[3:0]))
             }
 `endif
@@ -1566,7 +1581,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         // write reg file & wakeup rs (this wakeup is late but MMIO is rare) & set ROB as Executed
         if(lsqDeqSt.dst matches tagged Valid .dst) begin
             CapPipe dataUnpacked = fromMem(tuple2(resp.tag, pack(resp.data)));
-            dataUnpacked = setValidCap(dataUnpacked, lsqDeqSt.allowCapAmoLd && isValidCap(dataUnpacked));
+            dataUnpacked = applyCapLoadPermissions(dataUnpacked, lsqDeqSt.capLoadPerms);
             inIfc.writeRegFile(dst.indx, dataUnpacked);
             inIfc.setRegReadyAggr_mem(dst.indx);
 `ifdef INCLUDE_TANDEM_VERIF
@@ -1576,6 +1591,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         inIfc.rob_setExecuted_deqLSQ(lsqDeqSt.instTag, Invalid, Invalid
 `ifdef RVFI
             , ExtraTraceBundle{
+                amoWriteData: truncate(pack(lsqDeqSt.stData)),
                 regWriteData: fromMemTaggedData(resp),
                 memByteEn: unpack(truncate(pack(lsqDeqSt.shiftedBE) >> lsqDeqSt.paddr[3:0]))
             }
@@ -1608,6 +1624,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         inIfc.rob_setExecuted_deqLSQ(lsqDeqSt.instTag, Valid(Exception(excStoreAccessFault)), Invalid
 `ifdef RVFI
             , ExtraTraceBundle{
+                amoWriteData: ?,
                 regWriteData: fromMemTaggedData(lsqDeqSt.stData),
                 memByteEn: replicate(False)
             }

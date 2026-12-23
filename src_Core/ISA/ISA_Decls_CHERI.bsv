@@ -228,6 +228,7 @@ Bit #(1) cap_mem_signed = 1'h0;
 Bit #(7) op_RVY = 7'b1111011;
 Bit #(3) f3_LY = 3'b001;
 Bit #(3) f3_SY = 3'b010;
+Bit #(3) f3_RVY_AMO = 3'b011;
 
 // Region in MISC_MEM for LQ
 Bit #(3) f3_LQ = 3'b100;

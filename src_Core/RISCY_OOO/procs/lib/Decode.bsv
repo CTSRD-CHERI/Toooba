@@ -573,23 +573,34 @@ function DecodeResult decode(Instruction inst, Bool cap_mode);
                 regs.src1 = Valid(tagged Gpr (sealEntry ? rs2 : rs1));
                 regs.src2 = sealEntry ? Invalid : Valid(tagged Gpr rs2);
                 dInst.capFunc = CapModify(modify.Valid);
-            end else if (funct3 == f3_LY || funct3 == f3_SY) begin
-                Bool isLoad = funct3 == f3_LY;
-                legalInst = !cap_mode || rs1 != 0;
-                dInst.iType = isLoad ? Ld : St;
+            end else if (funct3 == f3_LY || funct3 == f3_SY || funct3 == f3_RVY_AMO) begin
+                Bool isAtomic = funct3 == f3_RVY_AMO;
+                Maybe#(Tuple2#(IType, MemFunc)) memOp = case (funct3)
+                    f3_LY: Valid(tuple2(Ld, Ld));
+                    f3_SY: Valid(tuple2(St, St));
+                    default: case (funct5)
+                        fnLR: rs2 == 0 ? Valid(tuple2(Lr, Lr)) : Invalid;
+                        fnSC: Valid(tuple2(Sc, Sc));
+                        fnAMOSWAP: Valid(tuple2(Amo, Amo));
+                        default: Invalid;
+                    endcase
+                endcase;
+                IType iType = tpl_1(memOp.Valid);
+                legalInst = isValid(memOp) && (!cap_mode || rs1 != 0) && (!isAtomic || isa.a);
+                dInst.iType = iType;
                 dInst.execFunc = tagged Mem MemInst {
-                    mem_func: isLoad ? Ld : St,
-                    amo_func: None,
+                    mem_func: tpl_2(memOp.Valid),
+                    amo_func: iType == Amo ? Swap : None,
                     unsignedLd: False,
                     byteOrTagEn: DataMemAccess(replicate(True)),
-                    aq: False,
-                    rl: False,
+                    aq: isAtomic && aq,
+                    rl: isAtomic && rl,
                     reg_bounds: cap_mode
                 };
-                regs.dst = isLoad ? Valid(tagged Gpr rd) : Invalid;
+                regs.dst = iType == St ? Invalid : Valid(tagged Gpr rd);
                 regs.src1 = Valid(tagged Gpr rs1);
-                regs.src2 = isLoad ? Invalid : Valid(tagged Gpr rs2);
-                dInst.imm = Valid(isLoad ? immI : immS);
+                regs.src2 = (iType == Ld || iType == Lr) ? Invalid : Valid(tagged Gpr rs2);
+                dInst.imm = Valid(isAtomic ? 0 : iType == Ld ? immI : immS);
                 dInst.capChecks = memCapChecks(cap_mode);
                 dInst.capChecks.rvy_cap_memory = True;
             end else if (funct3 == 3'b100) begin
