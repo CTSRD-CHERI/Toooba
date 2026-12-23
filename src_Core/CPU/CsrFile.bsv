@@ -527,15 +527,8 @@ module mkCsrFile #(Data hartid)(CsrFile);
     );
     // mscratch
     Reg#(Data) mscratch_csr <- mkCsrReg(0);
-    // mcause
-    Reg#(Bit#(1)) mcause_interrupt_reg <- mkCsrReg(0);
-    Reg#(Cause) mcause_code_reg      <- mkCsrReg(0);
-    Reg#(Data) mcause_csr = concatReg3(
-        mcause_interrupt_reg, readOnlyReg(0), mcause_code_reg
-    );
-    function Data fn_mcause_val (Bit #(1) mcause_interrupt_val, Cause mcause_code_val);
-       return { mcause_interrupt_val, 'b0, mcause_code_val };
-    endfunction
+    // The Sail profile exposes all XLEN bits of both cause CSRs to software.
+    Reg#(Data) mcause_csr <- mkCsrReg(0);
 
     // mtval (mbadaddr in spike)
     Reg#(Data) mtval_csr <- mkCsrReg(0);
@@ -647,15 +640,7 @@ module mkCsrFile #(Data hartid)(CsrFile);
     );
     // sscratch
     Reg#(Data) sscratch_csr <- mkCsrReg(0);
-    // scause
-    Reg#(Bit#(1)) scause_interrupt_reg <- mkCsrReg(0);
-    Reg#(Cause) scause_code_reg <- mkCsrReg(0);
-    Reg#(Data) scause_csr = concatReg3(
-        scause_interrupt_reg, readOnlyReg('b0), scause_code_reg
-    );
-    function Data fn_scause_val (Bit #(1) scause_interrupt_val, Cause scause_code_val);
-       return { scause_interrupt_val, 0, scause_code_val };
-    endfunction
+    Reg#(Data) scause_csr <- mkCsrReg(0);
 
     // stval (sbadaddr in spike)
     Reg#(Data) stval_csr <- mkCsrReg(0);
@@ -1023,7 +1008,6 @@ module mkCsrFile #(Data hartid)(CsrFile);
             csrAddrMIP:        ((mip_csr & (~ mip_mie_warl_mask)) | (x & mip_mie_warl_mask));
             csrAddrMIE:        (x & mip_mie_warl_mask);
             csrAddrMCOUNTEREN: { 61'b0, x[2:0]};
-            csrAddrMCAUSE:     { x[63], 59'b0, x[3:0] };
 
             csrAddrTDATA1:     { 4'b0, x [59:0] };    // Force tdata.type == 0 ("no trigger at this tselect")
 
@@ -1042,7 +1026,6 @@ module mkCsrFile #(Data hartid)(CsrFile);
             csrAddrSIP:        ((sip_csr & (~ sip_sie_warl_mask)) | (x & sip_sie_warl_mask));
             csrAddrSIE:        (x & sip_sie_warl_mask);
             csrAddrSCOUNTEREN: { 61'b0, x[2:0]};
-            csrAddrSCAUSE:     { x[63], 59'b0, x[3:0] };
             csrAddrSATP:       { x[63], 3'b0, asid,  x [43:0] };
 
             // User level CSRs
@@ -1202,6 +1185,8 @@ module mkCsrFile #(Data hartid)(CsrFile);
                 cause_interrupt = 1;
             end
         endcase
+        Data trap_cause = zeroExtend(cause_code);
+        trap_cause[63] = cause_interrupt;
         // function to figure out next PC
         function CapPipe getNextPcc(CapPipe tcc);
             let tvec = getAddr(tcc);
@@ -1231,8 +1216,7 @@ module mkCsrFile #(Data hartid)(CsrFile);
             ie_vec[prvS] <= 0;
             // record trap info
             sepcc_reg[0] <= cast(pcc);
-            scause_interrupt_reg <= cause_interrupt;
-            scause_code_reg <= cause_code;
+            scause_csr <= trap_cause;
             stval_csr <= trap_val;
             // return next pc
             Data sstatus_val = fn_sstatus_val (uxl_reg, yrg_status,
@@ -1243,12 +1227,11 @@ module mkCsrFile #(Data hartid)(CsrFile);
                                                prev_ie_vec [prvU],
                                                /* ie_vec [prvS] */ 0,
                                                ie_vec [prvU]);
-            Data scause_val = fn_scause_val (cause_interrupt, cause_code);
             return Trap_Updates {new_pcc: getNextPcc(cast(stcc_reg))
 `ifdef INCLUDE_TANDEM_VERIF
                                  , prv:    prvS,
                                  status: sstatus_val,
-                                 cause:  scause_val,
+                                 cause:  trap_cause,
                                  epcc:   pcc,
                                  tval:   trap_val
 `endif
@@ -1262,8 +1245,7 @@ module mkCsrFile #(Data hartid)(CsrFile);
             ie_vec[prvM] <= 0;
             // record trap info
             mepcc_reg[0] <= cast(pcc);
-            mcause_interrupt_reg <= cause_interrupt;
-            mcause_code_reg <= cause_code;
+            mcause_csr <= trap_cause;
             mtval_csr <= trap_val;
             // return next pc
             Data mstatus_val = fn_mstatus_val (sxl_reg, uxl_reg, yrg_status,
@@ -1277,12 +1259,11 @@ module mkCsrFile #(Data hartid)(CsrFile);
                                                /* ie_vec [prvM] */ 0,
                                                ie_vec [prvS],
                                                ie_vec [prvU]);
-            Data mcause_val = fn_mcause_val (cause_interrupt, cause_code);
             return Trap_Updates {new_pcc: getNextPcc(cast(mtcc_reg))
 `ifdef INCLUDE_TANDEM_VERIF
                                  , prv:    prvM,
                                  status: mstatus_val,
-                                 cause:  mcause_val,
+                                 cause:  trap_cause,
                                  epcc:   pcc,
                                  tval:   trap_val
 `endif
