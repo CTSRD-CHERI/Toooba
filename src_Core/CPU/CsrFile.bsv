@@ -472,12 +472,8 @@ module mkCsrFile #(Data hartid)(CsrFile);
     Reg#(Bit#(1)) medeleg_15_reg <- mkCsrReg(0); // cause 15
     Reg#(Bit#(3)) medeleg_13_11_reg <- mkCsrReg(0); // case 13-11
     Reg#(Bit#(10)) medeleg_9_0_reg <- mkCsrReg(0); // cause 9-0
-`ifdef ZCHERI
     Reg#(Bit#(1)) medeleg_32_reg <- mkCsrReg(0); // RVY instruction capability fault
     Reg#(Bit#(35)) medeleg_upper = concatReg3(readOnlyReg(31'b0), medeleg_32_reg, readOnlyReg(3'b0));
-`else
-    Reg#(Bit#(35)) medeleg_upper = readOnlyReg(0);
-`endif
     Reg#(Data) medeleg_csr = concatReg8(
         medeleg_upper, medeleg_28_reg,
         readOnlyReg(12'b0), medeleg_15_reg,
@@ -845,10 +841,6 @@ module mkCsrFile #(Data hartid)(CsrFile);
     Reg#(CapReg) mScratchC_reg <- mkCsrReg(nullCap);
     Ehr#(2, CapReg) mepcc_reg  <- mkConfigEhr(defaultValue);
 
-`ifdef CHERI_ISAV9
-    Reg#(CapReg) stdc_reg      <- mkCsrReg(nullCap);
-    Reg#(CapReg) mtdc_reg      <- mkCsrReg(nullCap);
-`endif
 
 `ifdef PERFORMANCE_MONITORING
     // Performance monitoring
@@ -977,10 +969,6 @@ module mkCsrFile #(Data hartid)(CsrFile);
             scrAddrMTIDC: mtidc_reg;
             scrAddrMScratchC: mScratchC_reg;
             scrAddrMEPCC:     mepcc_reg[1];
-`ifdef CHERI_ISAV9
-            scrAddrSTDC:      stdc_reg;
-            scrAddrMTDC:      mtdc_reg;
-`endif
         endcase);
     endfunction
 
@@ -1179,12 +1167,10 @@ module mkCsrFile #(Data hartid)(CsrFile);
         Cause cause_code = 0;
         Data trap_val = 0;
         Data trap_val2 = 0;
-`ifdef ZCHERI
         if (t matches tagged PTEException .pteExc) begin
             trap_val2 = zeroExtend(pteExc.tval2Code);
             t = Exception(pteExc.exception);
         end
-`endif
         case(t) matches
             tagged Exception .e: begin
                 cause_code = pack(e);
@@ -1195,9 +1181,6 @@ module mkCsrFile #(Data hartid)(CsrFile);
                     excInstAccessFault, excInstPageFault,
                     excLoadAddrMisaligned, excLoadAccessFault,
                     excStoreAddrMisaligned, excStoreAccessFault,
-`ifndef ZCHERI
-                    excLoadCapPageFault, excStoreCapPageFault,
-`endif
                     excLoadPageFault, excStorePageFault:
                         return addr;
 
@@ -1206,7 +1189,6 @@ module mkCsrFile #(Data hartid)(CsrFile);
             end
             tagged CapException .ce: begin
                 cause_code = pack(excCHERIFault);
-`ifdef ZCHERI
                 function Bit#(4) toZCheriCause(cheri_exc_code);
                     return case (cheri_exc_code)
                         cheriExcLengthViolation: 4'd4;
@@ -1224,9 +1206,6 @@ module mkCsrFile #(Data hartid)(CsrFile);
                 endfunction
                 trap_val = addr;
                 trap_val2 = zeroExtend({pack(ce.cheri_check_type), 12'b0, toZCheriCause(ce.cheri_exc_code)});
-`else
-                trap_val = zeroExtend({pack(ce.cheri_exc_reg), pack(ce.cheri_exc_code)});
-`endif
             end
             tagged Interrupt .i: begin
                 cause_code = zeroExtend(pack(i));
@@ -1390,13 +1369,8 @@ module mkCsrFile #(Data hartid)(CsrFile);
             exeReadable: mxr_reg == 1,
             userAccessibleByS: sum_reg == 1,
             basePPN: ppn_reg,
-`ifdef ZCHERI
             globalCapLoadGenU: ucrg_reg,
             globalCapLoadGenS: 0
-`else
-            globalCapLoadGenU: global_cap_load_gen_u_reg,
-            globalCapLoadGenS: global_cap_load_gen_s_reg
-`endif
 `ifdef SECURITY
             , sanctum_evbase:   mevbase_csr,
             sanctum_evmask:     mevmask_csr,
@@ -1424,13 +1398,8 @@ module mkCsrFile #(Data hartid)(CsrFile);
             exeReadable: mxr_reg == 1,
             userAccessibleByS: sum_reg == 1,
             basePPN: ppn_reg,
-`ifdef ZCHERI
             globalCapLoadGenU: ucrg_reg,
             globalCapLoadGenS: 0
-`else
-            globalCapLoadGenU: global_cap_load_gen_u_reg,
-            globalCapLoadGenS: global_cap_load_gen_s_reg
-`endif
 `ifdef SECURITY
             , sanctum_evbase:   mevbase_csr,
             sanctum_evmask:     mevmask_csr,

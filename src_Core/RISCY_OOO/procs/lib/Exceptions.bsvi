@@ -12,11 +12,5 @@
 `Exception(InstPageFault,       6'd12)
 `Exception(LoadPageFault,       6'd13)
 `Exception(StorePageFault,      6'd15)
-`ifndef ZCHERI
-`Exception(LoadCapPageFault,    6'd26)
-`Exception(StoreCapPageFault,   6'd27)
-`endif
 `Exception(CHERIFault,          6'd28)
-`ifdef ZCHERI
 `Exception(CHERIInstAccess,     6'd32)
-`endif

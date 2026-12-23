@@ -307,9 +307,6 @@ typedef enum {
 } AluFunc deriving(Bits, Eq, FShow);
 
 typedef enum {
-`ifdef CHERI_ISAV9
-    SetOffset,
-`endif
     IncOffset
 } ModifyOffsetFunc deriving(Bits, Eq, FShow);
 
@@ -352,13 +349,6 @@ typedef union tagged {
     void SetHigh;
     void BuildCap;
     void Move;
-`ifdef CHERI_ISAV9
-    void Seal;
-    void CSeal;
-    SrcSelector Unseal;
-    void ClearTag;
-    void FromPtr;
-`endif
     void SetRVYAddr;
     void SetRVYMode;
     void ClearRVYPerms;
@@ -384,12 +374,6 @@ typedef union tagged {
     void GetRVYLength;
     void GetRVYMode;
     void GetRVYPerms;
-`ifdef CHERI_ISAV9
-    void GetAddr;
-    void GetOffset;
-    void GetSealed;
-    void ToPtr;
-`endif
 } CapInspectFunc deriving(Bits, Eq, FShow);
 
 typedef enum {Mul, Mulh, Div, Rem} MulDivFunc deriving(Bits, Eq, FShow);
@@ -508,17 +492,13 @@ typedef 12 InterruptNum;    // Without debugger
 
 typedef struct {
     Exception exception;
-`ifdef ZCHERI
     Bit#(2) tval2Code;
-`endif
 } PTEException deriving(Bits, Eq, FShow);
 
 function PTEException pteExc(Exception exception);
     PTEException ret;
     ret.exception = exception;
-`ifdef ZCHERI
     ret.tval2Code = 0;
-`endif
     return ret;
 endfunction
 

@@ -245,7 +245,6 @@ typedef struct {
 `endif
 } InstrFromFetch2 deriving(Bits, Eq, FShow);
 
-`ifdef ZCHERI
 (* noinline *)
 function Bool validFetchPcc(CapMem pc, Bool fourByteInst);
     CapPipe pcc = cast(pc);
@@ -259,7 +258,6 @@ function Bool validFetchPcc(CapMem pc, Bool fourByteInst);
     return isValidCap(pcc) && getKind(pcc) == UNSEALED && isLegal(pcc) &&
            getHardPerms(pcc).permitExecute && inBounds;
 endfunction
-`endif
 
 function Bool popInst(DecodeResult dr);
     let dInst = dr.dInst;
@@ -955,13 +953,11 @@ module mkFetchStage(FetchStage);
             end else if (in.decode_epoch == decode_epoch_local) begin
                doAssert(in.main_epoch == f_main_epoch, "main epoch must match");
 
-`ifdef ZCHERI
                // Check each parcel's capability authority before its translation fault.
                Bool checkBothParcels = in.inst_kind == Inst_32b &&
                                        (!isValid(cause) || in.cause_second_half);
                if (!validFetchPcc(pc, checkBothParcels))
                    cause = Valid(excCHERIInstAccess);
-`endif
                // update cause if decode exception and no earlier (TLB) exception
                if (!isValid(cause)) begin
                   cause = decode_result.illegalInst ? tagged Valid excIllegalInst : tagged Invalid;

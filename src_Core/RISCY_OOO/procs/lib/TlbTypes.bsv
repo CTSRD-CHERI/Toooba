@@ -68,18 +68,9 @@ typedef struct {
 } PTEType deriving (Bits, Eq, FShow);
 
 typedef struct {
-`ifdef ZCHERI
     Bit #(3) reserved_hi;
     Bool cw;
     Bool crg;
-`else
-    Bit #(0) reserved_hi;
-    Bool cap_writable;
-    Bool cap_readable;
-    Bool cap_dirty;
-    Bool cap_read_mod;
-    Bool cap_read_gen;
-`endif
     Bit#(5) reserved_lo;
 } PTEUpperType deriving (Bits, Eq, FShow);
 
@@ -163,11 +154,9 @@ function Bool isMalformedPTE(PTEType t, PTEUpperType ut);
         if (t.user || t.dirty || t.accessed) begin
             fault = True; // These bits are reserved for non-leaves
         end
-`ifdef ZCHERI
         if (ut.cw || ut.crg) begin
             fault = True; // These bits are reserved for non-leaves
         end
-`endif
     end
     return fault;
 endfunction
@@ -241,13 +230,6 @@ function TlbPermissionCheck hasVMPermission(
     if(!isPpnAligned(ppn, level)) begin
         fault = True; // unaligned super page
     end
-`ifndef ZCHERI
-    if ((!pte_upper_type.cap_readable && pte_upper_type.cap_read_gen) ||
-        (pte_upper_type.cap_readable && !pte_upper_type.cap_read_mod &&
-        pte_upper_type.cap_read_gen)) begin
-        fault = True;
-    end
-`endif
 
     // check permission related to user page
     if(pte_type.user) begin
@@ -286,22 +268,9 @@ function TlbPermissionCheck hasVMPermission(
                 fault = True;
             end
             if (potentialCapLoad) begin
-`ifndef ZCHERI
-                if (!fault) excCode = excLoadCapPageFault;
-                // load traps if page not cap readable and using cap_read_mod set
-                if (!pte_upper_type.cap_readable && pte_upper_type.cap_read_mod) begin
-                    fault = True;
-                end
-`endif
                 // perform generation check
-`ifdef ZCHERI
                 if ((pte_type.user && pte_upper_type.cw)
                        && (vm_info.globalCapLoadGenU != pack(pte_upper_type.crg)))
-`else
-                if (pte_upper_type.cap_read_mod
-                    && ((pte_type.user ? vm_info.globalCapLoadGenU : vm_info.globalCapLoadGenS)
-                       != pack(pte_upper_type.cap_read_gen)))
-`endif
                 begin
                     cheriFault = True;
                 end
@@ -314,15 +283,8 @@ function TlbPermissionCheck hasVMPermission(
                 fault = True;
             end
             else
-`ifdef ZCHERI
             if(capStore && !pte_upper_type.cw)
-`else
-            if(capStore && !pte_upper_type.cap_writable)
-`endif
             begin
-`ifndef ZCHERI
-                if (!fault) excCode = excStoreCapPageFault;
-`endif
                 cheriFault = True;
             end
         end
@@ -331,25 +293,12 @@ function TlbPermissionCheck hasVMPermission(
     TlbPermissionCheck ret = TlbPermissionCheck {
         allowed:  !fault && !cheriFault,
         excCode:  PTEException{exception: excCode
-`ifdef ZCHERI
         , tval2Code: fault && cheriFault ? 2 : cheriFault ? 1 : 0
-`endif
         },
-`ifdef ZCHERI
         allowCap: pte_upper_type.cw
-`else
-        allowCap: pte_upper_type.cap_readable
-`endif
     };
 
     if (!fault) begin
-`ifndef ZCHERI
-        // check if accessed or dirty bit needs to be set
-        if(capStore && access == DataStore && !pte_upper_type.cap_dirty) begin
-            ret.allowed = False;
-            ret.excCode.exception = excStoreCapPageFault;
-        end
-`endif
         if(access == DataStore && !pte_type.dirty) begin
             ret.allowed = False;
             ret.excCode.exception = excStorePageFault;

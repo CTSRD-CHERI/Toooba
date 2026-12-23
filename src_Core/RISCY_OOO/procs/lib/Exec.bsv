@@ -60,20 +60,6 @@ function Maybe#(CSR_XCapCause) capChecksExec(CapPipe a, CapPipe b, CapChecks toC
         result = e1(cheriExcSealViolation);
     else if (toCheck.src1_unsealed_or_imm_zero && isValidCap(a) && (getKind(a) != UNSEALED) && (imm != 0))
         result = e1(cheriExcSealViolation);
-`ifndef ZCHERI
-    else if (toCheck.src1_sealed_with_type     && (getKind (a) matches tagged SEALED_WITH_TYPE .t ? False : True))
-        result = e1(cheriExcSealViolation);
-    else if (toCheck.src2_sealed_with_type     && (getKind (b) matches tagged SEALED_WITH_TYPE .t ? False : True))
-        result = e2(cheriExcSealViolation);
-    else if (toCheck.src1_type_not_reserved    && !validAsType(a, zeroExtend(getKind(a).SEALED_WITH_TYPE)))
-        result = e1(cheriExcTypeViolation);
-    else if (toCheck.src1_src2_types_match     && getKind(a).SEALED_WITH_TYPE != getKind(b).SEALED_WITH_TYPE)
-        result = e1(cheriExcTypeViolation);
-    else if (toCheck.src1_permit_ccall         && !getHardPerms(a).permitCCall)
-        result = e1(cheriExcPermitCCallViolation);
-    else if (toCheck.src2_permit_ccall         && !getHardPerms(b).permitCCall)
-        result = e2(cheriExcPermitCCallViolation);
-`endif
     else if (toCheck.src1_permit_x             && !getHardPerms(a).permitExecute)
         result = e1(cheriExcPermitXViolation);
     else if (toCheck.src2_no_permit_x          && getHardPerms(b).permitExecute)
@@ -101,26 +87,14 @@ function Maybe#(CSR_XCapCause) capChecksMem(CapPipe auth, CapPipe data, CapCheck
         result = eAuth(cheriExcSealViolation);
     else if (isLoad && !getHardPerms(auth).permitLoad)
         result = eAuth(cheriExcPermitRViolation);
-`ifdef ZCHERI
     else if (isLoad && !(getHardPerms(auth).permitLoad && getHardPerms(auth).permitCap) && byteOrTagEn == TagMemAccess)
-`else
-    else if (isLoad && !getHardPerms(auth).permitLoadCap && byteOrTagEn == TagMemAccess)
-`endif
         result = eAuth(cheriExcPermitRCapViolation);
     else if (isStore && !getHardPerms(auth).permitStore)
         result = eAuth(cheriExcPermitWViolation);
-`ifdef ZCHERI
     else if (storeValidCap && !toCheck.rvy_cap_memory && !getHardPerms(auth).permitCap)
-`else
-    else if (storeValidCap && !getHardPerms(auth).permitStoreCap)
-`endif
         result = eAuth(cheriExcPermitWCapViolation);
-`ifdef ZCHERI
     // XXX This line does not work with the January 2025 zcheri sail model.
     else if (/*storeValidCap && !(getHardPerms(auth).permissionStoreLevel < getHardPerms(data).capabilityLevel)*/ False)
-`else
-    else if (storeValidCap && !getHardPerms(auth).permitStoreLocalCap && !getHardPerms(data).global)
-`endif
         result = eAuth(cheriExcPermitWLocalCapViolation);
     return result;
 endfunction
@@ -156,9 +130,6 @@ function Maybe#(BoundsCheck) prepareBoundsCheck(CapPipe a, CapPipe b, CapPipe pc
     case(toCheck.check_low_src)
         Src1Addr: ret.check_low = getAddr(a);
         Src1Base: ret.check_low = getBase(a);
-`ifndef ZCHERI
-        Src1Type: ret.check_low = zeroExtend(getKind(a).SEALED_WITH_TYPE);
-`endif
         Src2Addr: ret.check_low = getAddr(b);
         Vaddr:    ret.check_low = vaddr;
     endcase
@@ -166,9 +137,6 @@ function Maybe#(BoundsCheck) prepareBoundsCheck(CapPipe a, CapPipe b, CapPipe pc
     case(toCheck.check_high_src)
         Src1AddrPlus2: ret.check_high = {1'b0,getAddr(a)}+2;
         Src1Top: ret.check_high = getTop(a);
-`ifndef ZCHERI
-        Src1Type: ret.check_high = zeroExtend(getKind(a).SEALED_WITH_TYPE);
-`endif
         Src2Addr: ret.check_high = {1'b0,getAddr(b)};
         ResultTop: ret.check_high = {1'b0,getAddr(a)} + {1'b0,getAddr(b)};
         VaddrPlusSize: ret.check_high = {1'b0,vaddr} + zeroExtend(size);
@@ -247,14 +215,7 @@ endfunction
 
 function Tuple2#(Data, Bool) extractType(CapPipe a);
     if      (getKind(a) == UNSEALED) return tuple2(otype_unsealed_ext, True);
-`ifdef ZCHERI
     else return tuple2(otype_sentry_ext, True);
-`else
-    else if (getKind(a) == SENTRY  ) return tuple2(otype_sentry_ext, True);
-    else if (getKind(a) == RES0    ) return tuple2(otype_res0_ext, True);
-    else if (getKind(a) == RES1    ) return tuple2(otype_res1_ext, True);
-    else return tuple2(zeroExtend(getKind(a).SEALED_WITH_TYPE), False);
-`endif
 endfunction
 
 function CapPipe clearTagIf(CapPipe a, Bool cond);
@@ -312,22 +273,11 @@ function CapPipe capModify(CapPipe a, CapPipe b, CapModifyFunc func);
     match {.a_type, .a_res} = extractType(a);
     match {.b_type, .b_res} = extractType(b);
     Bool sealPassthrough = !isValidCap(b) || getKind(a) != UNSEALED || !isInBounds(b, False) || getAddr(b) == otype_unsealed_ext;
-`ifdef ZCHERI
     Bool sealIllegal = getKind(b) != UNSEALED;
-`else
-    Bool sealIllegal = getKind(b) != UNSEALED || !getHardPerms(b).permitSeal || !validAsType(b, getAddr(b));
-    let new_hard_perms = getHardPerms(a);
-    new_hard_perms.global = new_hard_perms.global && getHardPerms(b).global;
-    Bool unsealIllegal = !isValidCap(b) || getKind(b) != UNSEALED || getKind(a) == UNSEALED || a_res || getAddr(b) != a_type || !getHardPerms(b).permitUnseal || !isInBounds(b, False);
-`endif
     Bool buildCapIllegal = !isValidCap(b) || getKind(b) != UNSEALED || !isLegal(a) || !isLegal(b) ||  (getPerms(a) & getPerms(b)) != getPerms(a) || getBase(a) < getBase(b) || getTop(a) > getTop(b); // XXX needs optimisation
     CapPipe res = (case(func) matches
             tagged ModifyOffset .offsetOp :
-`ifdef CHERI_ISAV9
-                modifyOffset(a_mut, getAddr(b), offsetOp == IncOffset).value;
-`else
                 incOffset(a_mut, getAddr(b)).value;
-`endif
             tagged SetBounds .boundsOp    :
                 setBoundsALU(a_mut, getAddr(b), boundsOp);
             tagged SetRVYBounds .requireExact : begin
@@ -378,22 +328,6 @@ function CapPipe capModify(CapPipe a, CapPipe b, CapModifyFunc func);
                 ((getAddr(b) == 0) ? nullCap : a);
             tagged CZeroNez               :
                 ((getAddr(b) != 0) ? nullCap : a);
-`ifdef CHERI_ISAV9
-            tagged ClearTag               :
-                setValidCap(a, False);
-`ifndef ZCHERI
-            tagged Seal                   :
-                clearTagIf( setKind(a_mut, SEALED_WITH_TYPE (truncate(getAddr(b))))
-                          , sealPassthrough || sealIllegal);
-            tagged CSeal                  :
-                (sealPassthrough ? a :
-                     clearTagIf(setKind(a_mut, SEALED_WITH_TYPE (truncate(getAddr(b)))), sealIllegal));
-            tagged Unseal .src            :
-                clearTagIf(setHardPerms(setKind(((src == Src1) ? a:b), UNSEALED), new_hard_perms), (src == Src1) && unsealIllegal);
-            tagged FromPtr                :
-                (getAddr(a) == 0 ? nullCap : setAddr(b_mut, getAddr(a)).value);
-`endif
-`endif
             default: ?;
         endcase);
     return res;
@@ -443,16 +377,6 @@ function Data capInspect(CapPipe a, CapPipe b, CapInspectFunc func);
                    zeroExtend(pack(isLegal(a) && getIntMode(a)));
                tagged GetRVYPerms            :
                    zeroExtend(rvyPerms(a));
-`ifdef CHERI_ISAV9
-               tagged GetAddr                :
-                   getAddr(a);
-               tagged GetOffset              :
-                   getOffset(a);
-               tagged GetSealed              :
-                   zeroExtend(pack(getKind(a) != UNSEALED));
-               tagged ToPtr                  :
-                   (isValidCap(a) ? getAddr(a) - getBase(b) : 0);
-`endif
                default: ?;
         endcase);
     return res;
@@ -492,15 +416,10 @@ function CapPipe brAddrCalc(CapPipe pc, CapPipe val, IType iType, Data imm, Bool
 
     case (iType)
         CJALR: begin
-`ifdef ZCHERI
             // Only an even sentry address with a zero immediate can be unsealed.
             CapPipe base = (imm == 0 && getAddr(val)[0] == 0) ? setKind(val, UNSEALED) : val;
             let target = setAddr(base, alignedAddr);
             return clearTagIf(target.value, !target.exact || getKind(base) != UNSEALED || !isLegal(base));
-`else
-            let target = incOffset(val, imm).value;
-            return setKind(setAddrUnsafe(target, alignedAddr), UNSEALED);
-`endif
         end
         CCall:
             return setKind(setAddrUnsafe(incOffset(val, imm).value, alignedAddr), UNSEALED);
@@ -692,25 +611,7 @@ function Maybe#(Trap) checkForException(
         end
     end
 
-`ifdef ZCHERI
     return exception;
-`else
-    // Check that the end of the instruction is in bounds of PCC.
-    CapPipe pcc_end = cast(addPc(pcc, (fourByteInst?4:2)));
-    CapPipe pcc_start = cast(pcc);
-    Maybe#(CSR_XCapCause) capException = Invalid;
-    if (!isValidCap(pcc_start)) capException = Valid(CSR_XCapCause{cheri_exc_reg: {1'b1,pack(scrAddrPCC)}, cheri_check_type: cheriCheckFetch, cheri_exc_code: cheriExcTagViolation});
-    else if (getKind(pcc_start) != UNSEALED) capException = Valid(CSR_XCapCause{cheri_exc_reg: {1'b1,pack(scrAddrPCC)}, cheri_check_type: cheriCheckFetch, cheri_exc_code: cheriExcSealViolation});
-    else if (!getHardPerms(pcc_start).permitExecute) capException = Valid(CSR_XCapCause{cheri_exc_reg: {1'b1,pack(scrAddrPCC)}, cheri_check_type: cheriCheckFetch, cheri_exc_code: cheriExcPermitXViolation});
-    else if (!isInBounds(pcc_end, True)) capException = Valid(CSR_XCapCause{cheri_exc_reg: {1'b1,pack(scrAddrPCC)}, cheri_check_type: cheriCheckFetch, cheri_exc_code: cheriExcLengthViolation});
-    else if (!isInBounds(pcc_start, True)) capException = Valid(CSR_XCapCause{cheri_exc_reg: {1'b1,pack(scrAddrPCC)}, cheri_check_type: cheriCheckFetch, cheri_exc_code: cheriExcLengthViolation});
-
-    Maybe#(Trap) retval = Invalid;
-    if (capException matches tagged Valid .ce) retval = Valid(CapException(ce));
-    else retval = exception;
-
-    return retval;
-`endif
 endfunction
 
 // check mem access misaligned: byteEn is unshifted (just from Decode)
