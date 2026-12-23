@@ -1090,16 +1090,16 @@ function DecodeResult decode(Instruction inst, Bool cap_mode);
 
                     SpecialRWAccess access = ?;
                     access.accessFunc = mAccessFunc.Valid;
-                    // RVY thread-ID CSRs hold capabilities in either pointer mode.
-                    Bool threadId = isThreadIdScr(scr);
-                    access.capUpdate = (cap_mode || threadId) && funct3 == fnCSRRW;
-                    access.capRead = cap_mode || threadId;
+                    // DDC and thread-ID CSRs hold capabilities in either pointer mode.
+                    Bool ylenNew = scr == scrAddrDDC || isThreadIdScr(scr);
+                    access.capUpdate = (cap_mode || ylenNew) && funct3 == fnCSRRW;
+                    access.capRead = cap_mode || ylenNew;
 
                     dInst.scr = Valid (scr);
                     access.scrType = case (scr)
                         scrAddrMEPCC, scrAddrSEPCC: EPC;
                         scrAddrMTCC, scrAddrSTCC  : TVEC;
-                        default                   : threadId ? ThreadID : Normal;
+                        default                   : ylenNew ? YlenNew : Normal;
                     endcase;
 
                     dInst.capFunc = CapModify (SpecialRW (access));

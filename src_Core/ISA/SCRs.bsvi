@@ -1,4 +1,4 @@
-`SCR(DDC,       5'd01, 12'h416, True)
+`SCR(DDC,       5'd01, 12'h03f, True)
 
 //`SCR(UTCC,      5'd0)
 `SCR(UTIDC,      5'd03, 12'h07f, True)

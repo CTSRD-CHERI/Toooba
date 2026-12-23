@@ -174,25 +174,25 @@ function CapPipe specialRWALU(CapPipe cap, CapPipe oldCap, SpecialRWAccess scrAc
             Set: (oldAddr | val);
             Clear: (oldAddr & ~val);
         endcase;
-    Bool threadId = scrAccess.scrType == ThreadID;
+    Bool ylenNew = scrAccess.scrType == YlenNew;
     let addr = getAddr(cap);
     let oldAddr = getAddr(oldCap);
     let baseCap = scrAccess.capUpdate ? cap : oldCap;
     let mask = case (scrAccess.scrType)
                    TVEC: 64'h2;
                    EPC: 64'h1;
-                   ThreadID, Normal: 64'h0;
+                   YlenNew, Normal: 64'h0;
                endcase;
     let allowSealed = case (scrAccess.scrType)
                         EPC : (addr[0] == 1'b0 && scrAccess.capUpdate);
                         TVEC : False;
-                        ThreadID: False;
+                        YlenNew: False;
                         Normal: scrAccess.capUpdate;
                       endcase;
     let result = update_scr_via_csr(baseCap, csrOp(oldAddr, addr, scrAccess.accessFunc) & ~mask, allowSealed);
-    if (threadId && scrAccess.capUpdate)
+    if (ylenNew && scrAccess.capUpdate)
         result = cap;
-    return clearTagIf(result, threadId && !isLegal(baseCap));
+    return clearTagIf(result, ylenNew && !isLegal(baseCap));
 endfunction
 
 function Data extractType(CapPipe a);
