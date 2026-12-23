@@ -128,6 +128,32 @@ function LineMemDataOffset getLineMemDataOffset(Addr a);
     return truncate(a >> valueOf(LgMemDataSzBytes));
 endfunction
 
+typedef struct {
+    LineAddr line;
+    LineMemDataOffset slot;
+    Bool capWidth;
+} LrReservation deriving (Bits, Eq, FShow);
+
+function LrReservation makeLrReservation(Addr addr, MemDataByteEn byteEn);
+    return LrReservation {
+        line: getLineAddr(addr),
+        slot: getLineMemDataOffset(addr),
+        capWidth: pack(byteEn) == ~0
+    };
+endfunction
+
+function Bool reservationOnLine(Maybe#(LrReservation) reservation, LineAddr line);
+    return reservation matches tagged Valid .r ? r.line == line : False;
+endfunction
+
+// If either instruction accesses a whole capability, require the same tagged slot.
+function Bool matchesLrReservation(Maybe#(LrReservation) reservation, Addr addr, MemDataByteEn byteEn);
+    let access = makeLrReservation(addr, byteEn);
+    return reservation matches tagged Valid .r
+           ? r.line == access.line && (!(r.capWidth || access.capWidth) || r.slot == access.slot)
+           : False;
+endfunction
+
 function LineInstOffset getLineInstOffset(Addr a);
     return truncate(a >> valueof(LgInstSzBytes));
 endfunction
@@ -201,7 +227,7 @@ typedef struct {
     Msi toState;
     // below are detailed mem op
     MemOp op; // Ld, St, Lr, Sc, Amo
-    MemDataByteEn byteEn; // valid when op == Sc
+    MemDataByteEn byteEn; // valid for LR and SC
     MemTaggedData data; // valid when op == Sc/Amo
     AmoInst amoInst; // valid when op == Amo
     Bool loadTags; // valid when op == Ld

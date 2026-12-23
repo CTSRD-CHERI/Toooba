@@ -1065,7 +1065,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
 `endif
 `endif // SELF_INV_CACHE
             op: Lr,
-            byteEn: ?,
+            byteEn: lsqDeqLd.shiftedBE.DataMemAccess,
             data: ?,
             amoInst: ?,
             loadTags: False,

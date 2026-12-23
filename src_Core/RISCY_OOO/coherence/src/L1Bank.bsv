@@ -182,9 +182,9 @@ module mkL1Bank#(
     FIFO#(cRqIdxT) rqToPIndexQ_pipelineResp <- mkFIFO;
     FIFO#(cRqIdxT) rqToPIndexQ_sendRsToP <- mkFIFO;
 
-    Ehr#(2, Maybe#(LineAddr)) linkAddrEhr <- mkEhr(Invalid); // load reservation
-    Reg#(Maybe#(LineAddr)) linkAddr = linkAddrEhr[0]; // normal processing use port 0
-    Reg#(Maybe#(LineAddr)) linkAddrRst = linkAddrEhr[1]; // reset by outside use port 1
+    Ehr#(2, Maybe#(LrReservation)) linkAddrEhr <- mkEhr(Invalid); // load reservation
+    Reg#(Maybe#(LrReservation)) linkAddr = linkAddrEhr[0]; // normal processing use port 0
+    Reg#(Maybe#(LrReservation)) linkAddrRst = linkAddrEhr[1]; // reset by outside use port 1
 
     // we process AMO resp in a new cycle to cut critical path
     Reg#(Maybe#(AmoHitInfo#(cRqIdxT, procRqT))) processAmo <- mkReg(Invalid);
@@ -593,14 +593,14 @@ endfunction
             Lr: begin
                 procResp.respLrScAmo(req.id, getTaggedDataAt(curLine, dataSel));
                 // set link addr
-                linkAddr <= Valid (getLineAddr(req.addr));
+                linkAddr <= Valid (makeLrReservation(req.addr, req.byteEn));
             end
             Amo: begin
                 noAction;
             end
             Sc: begin
                 // check Sc succeeds or not
-                Bool succeed = linkAddr == Valid (getLineAddr(req.addr));
+                Bool succeed = matchesLrReservation(linkAddr, req.addr, req.byteEn);
                 // resp to proc
                 MemTaggedData respVal = succeed ? fromInteger(valueof(ScSuccVal)) : fromInteger(valueof(ScFailVal));
                 procResp.respLrScAmo(req.id, respVal);
@@ -845,7 +845,7 @@ endfunction
             rsToPIndexQ.enq(CRq (n));
             // reset link addr
             LineAddr repLineAddr = getLineAddr({ram.info.tag, truncate(procRq.addr)}); // index & bank are from procRq
-            if(linkAddr == Valid (repLineAddr)) begin
+            if(reservationOnLine(linkAddr, repLineAddr)) begin
                 linkAddr <= Invalid;
             end
         endaction
@@ -876,7 +876,7 @@ endfunction
         // check if Sc fails early. If an Sc needs to req parent but it's addr
         // does not match link addr, we can directly respond the Sc with
         // failure, and thus avoid requesting parent.
-        Bool scFail = procRq.op == Sc && linkAddr != Valid (getLineAddr(procRq.addr));
+        Bool scFail = procRq.op == Sc && !matchesLrReservation(linkAddr, procRq.addr, procRq.byteEn);
         // check tag match
         Bool tag_match = ram.info.tag == getTag(procRq.addr);
         // check enough cache state for hit
@@ -1110,7 +1110,7 @@ endfunction
         end
 
         // since pRq is always processed in one shot, we reset link addr here together
-        if(linkAddr == Valid (getLineAddr(pRq.addr)) && pRq.toState == I) begin
+        if(reservationOnLine(linkAddr, getLineAddr(pRq.addr)) && pRq.toState == I) begin
             linkAddr <= Invalid;
         end
     endrule
