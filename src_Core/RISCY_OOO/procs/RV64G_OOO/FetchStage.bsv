@@ -483,7 +483,9 @@ module mkFetchStage(FetchStage);
     endaction);
 
     // Pipeline Stage FIFOs
+`ifndef RVFI_DII
     Fifo#(1, Addr) translateAddress <- mkCFFifo;
+`endif
     Fifo#(2, Fetch1ToFetch2) fetch1toFetch2 <- mkCFFifo; // FIFO should match I$ latency
     // These two fifos needs a capacity of 3 for full throughput if we fire only when we can enq on all channels.
     SupFifo#(SupSizeX2, 3, Fetch2ToDecode) f2d <- mkUGSupFifo; // Unguarded to prevent the static analyser from exploding.
@@ -506,7 +508,9 @@ module mkFetchStage(FetchStage);
 `ifdef RVFI_DII
     RvfiDiiServer dii <- mkRvfiDiiServer;
 `endif
+`ifndef RVFI_DII
     Server#(Addr, TlbResp) tlb_server = iTlb.to_proc;
+`endif
     Server#(Addr, Vector#(SupSizeX2, Maybe#(Instruction16))) mem_server = iMem.to_proc;
 
     // performance counters
@@ -560,6 +564,7 @@ module mkFetchStage(FetchStage);
         nextAddrPred.put_pc(pc_reg[pc_final_port]);
     endrule
 
+`ifndef RVFI_DII
     Reg#(Vector#(PageBuffSize,Maybe#(Addr))) buffered_translation_virt_pc <- mkReg(replicate(Invalid));
     Reg#(Vector#(PageBuffSize,TlbResp)) buffered_translation_tlb_resp <- mkRegU;
     Reg#(Bit#(TLog#(PageBuffSize))) buffered_translation_count <- mkRegU;
@@ -601,6 +606,7 @@ module mkFetchStage(FetchStage);
         if (verbosity >= 2) $display ("%d Fetch Translate: pc: %x, ", cur_cycle, translateAddress.first, fshow (tr));
     endrule
 
+`endif
     // doFetch1 pulls a prediction out of the BTB and attempts to translate it
     // from a small buffer (~2) of recent TLB translations.
     // If the necessary translation is not in the buffer, doFetch1 submits a TLB
@@ -624,12 +630,14 @@ module mkFetchStage(FetchStage);
         Bit#(TLog#(SupSizeX2)) posLastSupX2 = fromInteger(fromMaybe(valueof(SupSizeX2) - 1, find(findNextPc(pc), indexes)));
         Maybe#(CapMem) pred_next_pc = pred_future_pc[posLastSupX2];
 
+`ifndef RVFI_DII
         // Search the last few translations to look for a match.
         Maybe#(UInt#(TLog#(PageBuffSize))) m_buff_match_idx = matchingVpnOrInvalidAddress(getAddr(pc));
         if (m_buff_match_idx matches tagged Valid .buff_match_idx) begin
             // Invalidate the buffered TLB response if it was for an invalid virtual address.
             if (!validVirtualAddress(getAddr(pc)))
                 buffered_translation_virt_pc[buff_match_idx] <= Invalid;
+`endif
             let next_fetch_pc = fromMaybe(addPc(pc, 2 * (zeroExtend(posLastSupX2) + 1)), pred_next_pc);
             let pc_idxs <- pcBlocks.insertAndReserve(truncateLSB(pc), truncateLSB(next_fetch_pc));
             PcIdx pc_idx = pc_idxs.inserted;
@@ -638,21 +646,23 @@ module mkFetchStage(FetchStage);
             Dii_Parcel_Id dii_pid = dii_pid_reg[pc_fetch1_port];
             dii_pid_reg[pc_fetch1_port] <= dii_pid + (zeroExtend(posLastSupX2) + 1);
 `endif
-            match {.buffered_phys_pc, .pte_cause, .allow_cap} = buffered_translation_tlb_resp[buff_match_idx];
             Maybe#(Exception) cause = Invalid;
-            if (pte_cause matches tagged Valid .pte_exc) begin
-                cause = Valid(pte_exc.exception);
-            end
-            Addr phys_pc = unpack({buffered_phys_pc[63:12],getAddr(pc)[11:0]});
-            // Access main mem or boot rom if no TLB exception
+            Addr phys_pc = getAddr(pc);
             Bool access_mmio = False;
 `ifdef RVFI_DII
+            // Injected instructions bypass instruction address translation.
             // We 32-bit align PC (and increment nbSupX2 accordingly) in
             // doFetch1 for the real MMIO and ICache require 32-bit, so make
             // DII look like that by decrementing pid if PC is "odd"; this
             // extra parcel on the front will be discarded by fav_parse_insts.
             dii.fromDii.request.put(dii_pid);
 `else
+            match {.buffered_phys_pc, .pte_cause, .allow_cap} = buffered_translation_tlb_resp[buff_match_idx];
+            if (pte_cause matches tagged Valid .pte_exc) begin
+                cause = Valid(pte_exc.exception);
+            end
+            phys_pc = unpack({buffered_phys_pc[63:12],getAddr(pc)[11:0]});
+            // Access main mem or boot ROM if no TLB exception.
             if (!isValid(cause)) begin
                 case(mmio.getFetchTarget(phys_pc))
                     MainMem: begin
@@ -709,12 +719,14 @@ module mkFetchStage(FetchStage);
             end
             pc_reg[pc_fetch1_port] <= next_fetch_pc;
             if (verbose) $display("%d Fetch1: ", cur_cycle, fshow(out), " posLastSupX2: %d", posLastSupX2);
+`ifndef RVFI_DII
         end else begin
             // Send TLB request.
             translateAddress.enq(getAddr(pc));
             tlb_server.request.put (getAddr(pc));
             if (verbose) $display("%d Fetch1 lookup: ", cur_cycle, " posLastSupX2: %d", posLastSupX2);
         end
+`endif
     endrule
 
 // Break out of i$
@@ -1150,7 +1162,10 @@ module mkFetchStage(FetchStage);
     // (2) all internal FIFOs are empty (the output sup fifo needs not to be
     // empty, but why leave this security hole)
     Bool empty_for_flush = waitForFlush[0] &&
-                           !translateAddress.notEmpty && !fetch1toFetch2.notEmpty &&
+`ifndef RVFI_DII
+                           !translateAddress.notEmpty &&
+`endif
+                           !fetch1toFetch2.notEmpty &&
                            f2d.internalEmpty && out_fifo.internalEmpty;
 
     interface Vector pipelines = out_fifo.deqS;
