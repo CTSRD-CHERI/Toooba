@@ -742,7 +742,11 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
                                                     , cheri_check_type: cheriCheckData
                                                     , cheri_exc_code: cheriExcLengthViolation});
         end
-        if (x.capException matches tagged Valid .c) cause = Valid(CapException(c));
+        if (isValid(x.capException)) begin
+            // RVY classifies read-modify-write faults as store capability faults.
+            Bool load = x.mem_func == Ld || x.mem_func == Lr;
+            cause = Valid(Exception(load ? excCHERILoadAccess : excCHERIStoreAccess));
+        end
         Bool access_at_commit = !isValid(cause) && (isMMIO || isLrScAmo);
         Bool non_mmio_st_done = !isValid(cause) && !isMMIO && x.mem_func == St;
         inIfc.rob_setExecuted_doFinishMem(x.tag, getAddr(x.vaddr),

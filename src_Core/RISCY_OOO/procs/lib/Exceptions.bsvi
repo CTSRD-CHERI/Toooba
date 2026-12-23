@@ -14,3 +14,5 @@
 `Exception(StorePageFault,      6'd15)
 `Exception(CHERIFault,          6'd28)
 `Exception(CHERIInstAccess,     6'd32)
+`Exception(CHERILoadAccess,     6'd33)
+`Exception(CHERIStoreAccess,    6'd34)

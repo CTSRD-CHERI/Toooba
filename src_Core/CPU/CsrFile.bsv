@@ -472,8 +472,8 @@ module mkCsrFile #(Data hartid)(CsrFile);
     Reg#(Bit#(1)) medeleg_15_reg <- mkCsrReg(0); // cause 15
     Reg#(Bit#(3)) medeleg_13_11_reg <- mkCsrReg(0); // case 13-11
     Reg#(Bit#(10)) medeleg_9_0_reg <- mkCsrReg(0); // cause 9-0
-    Reg#(Bit#(1)) medeleg_32_reg <- mkCsrReg(0); // RVY instruction capability fault
-    Reg#(Bit#(35)) medeleg_upper = concatReg3(readOnlyReg(31'b0), medeleg_32_reg, readOnlyReg(3'b0));
+    Reg#(Bit#(3)) medeleg_34_32_reg <- mkCsrReg(0); // RVY instruction, load, and store capability faults
+    Reg#(Bit#(35)) medeleg_upper = concatReg3(readOnlyReg(29'b0), medeleg_34_32_reg, readOnlyReg(3'b0));
     Reg#(Data) medeleg_csr = concatReg8(
         medeleg_upper, medeleg_28_reg,
         readOnlyReg(12'b0), medeleg_15_reg,
@@ -533,9 +533,6 @@ module mkCsrFile #(Data hartid)(CsrFile);
 
     // mtval (mbadaddr in spike)
     Reg#(Data) mtval_csr <- mkCsrReg(0);
-    Reg#(Bit#(4)) mtval2_type <- mkCsrReg(0);
-    Reg#(Bit#(4)) mtval2_cause <- mkCsrReg(0);
-    Reg#(Data) mtval2_csr = concatReg4 (readOnlyReg(44'b0), mtval2_type, readOnlyReg(12'b0), mtval2_cause);
     // Capability cause register
     Reg#(Data) mseccfg_csr <- mkReadOnlyReg(64'b1000);
     // RVY register accesses are enabled in all privilege modes.
@@ -656,9 +653,6 @@ module mkCsrFile #(Data hartid)(CsrFile);
 
     // stval (sbadaddr in spike)
     Reg#(Data) stval_csr <- mkCsrReg(0);
-    Reg#(Bit#(4)) stval2_type <- mkCsrReg(0);
-    Reg#(Bit#(4)) stval2_cause <- mkCsrReg(0);
-    Reg#(Data) stval2_csr = concatReg4 (readOnlyReg(44'b0), stval2_type, readOnlyReg(12'b0), stval2_cause);
     // Capability cause register
     Reg#(Bit#(1)) global_cap_load_gen_s_reg <- mkCsrReg(0);
     Reg#(Bit#(1)) global_cap_load_gen_u_reg <- mkCsrReg(0);
@@ -894,7 +888,6 @@ module mkCsrFile #(Data hartid)(CsrFile);
             csrAddrSEPC:       scrToCsr(sepcc_reg[1]); // Only accessed by debugger. CPU accesses decoded into cspecialrw
             csrAddrSCAUSE:     scause_csr;
             csrAddrSTVAL:      stval_csr;
-            csrAddrSTVAL2:     stval2_csr;
             csrAddrSIP:        sip_csr;
             csrAddrSATP:       satp_csr;
             // Machine CSRs
@@ -909,7 +902,6 @@ module mkCsrFile #(Data hartid)(CsrFile);
             csrAddrMEPC:       scrToCsr(mepcc_reg[1]); // Only accessed by debugger. CPU accesses decoded into cspecialrw
             csrAddrMCAUSE:     mcause_csr;
             csrAddrMTVAL:      mtval_csr;
-            csrAddrMTVAL2:     mtval2_csr;
             csrAddrMIP:        mip_csr;
             csrAddrMCYCLE:     mcycle_csr;
             csrAddrMINSTRET:   minstret_csr;
@@ -1019,7 +1011,8 @@ module mkCsrFile #(Data hartid)(CsrFile);
                                           x [3],        // ie_vec[prvM]
                                           x [1],        // ie_vec[prvS]
                                           x [0]);       // ie_vec[prvU]
-            csrAddrMEDELEG:    { 35'b0, x[28:26], 10'b0, x[15], 1'b0, x[13:12], x[11], 1'b0, x[9:0]};
+            csrAddrMEDELEG:    {29'b0, x[34:32], 3'b0, x[28], 12'b0,
+                               x[15], 1'b0, x[13:11], 1'b0, x[9:0]};
             csrAddrMIDELEG:    { 52'b0, x[11], 1'b0, x[9:8], x[7], 1'b0, x[5:4], x[3], 1'b0, x[1:0]};
             csrAddrMIP:        ((mip_csr & (~ mip_mie_warl_mask)) | (x & mip_mie_warl_mask));
             csrAddrMIE:        (x & mip_mie_warl_mask);
@@ -1174,11 +1167,8 @@ module mkCsrFile #(Data hartid)(CsrFile);
         Bit#(1) cause_interrupt = 0;
         Cause cause_code = 0;
         Data trap_val = 0;
-        Data trap_val2 = 0;
-        if (t matches tagged PTEException .pteExc) begin
-            trap_val2 = zeroExtend(pteExc.tval2Code);
+        if (t matches tagged PTEException .pteExc)
             t = Exception(pteExc.exception);
-        end
         case(t) matches
             tagged Exception .e: begin
                 cause_code = pack(e);
@@ -1189,7 +1179,8 @@ module mkCsrFile #(Data hartid)(CsrFile);
                     excInstAccessFault, excInstPageFault,
                     excLoadAddrMisaligned, excLoadAccessFault,
                     excStoreAddrMisaligned, excStoreAccessFault,
-                    excLoadPageFault, excStorePageFault:
+                    excLoadPageFault, excStorePageFault,
+                    excCHERILoadAccess, excCHERIStoreAccess:
                         return addr;
 
                     default: return 0;
@@ -1197,23 +1188,7 @@ module mkCsrFile #(Data hartid)(CsrFile);
             end
             tagged CapException .ce: begin
                 cause_code = pack(excCHERIFault);
-                function Bit#(4) toZCheriCause(cheri_exc_code);
-                    return case (cheri_exc_code)
-                        cheriExcLengthViolation: 4'd4;
-                        cheriExcTagViolation:    4'd0;
-                        cheriExcSealViolation, cheriExcTypeViolation:
-                                                 4'd1;
-                        cheriExcGlobalViolation, cheriExcPermitXViolation, cheriExcPermitRViolation,
-                        cheriExcPermitWViolation, cheriExcPermitRCapViolation,
-                        cheriExcPermitWCapViolation, cheriExcPermitWLocalCapViolation,
-                        cheriExcPermitASRViolation, cheriExcPermitCCallViolation,
-                        cheriExcPermitSetCIDViolation, cheriExcSoftwarePermViolation:
-                                                 4'd2;
-                        default: ~0; // Shouldn't happen, but return reserved value
-                    endcase;
-                endfunction
                 trap_val = addr;
-                trap_val2 = zeroExtend({pack(ce.cheri_check_type), 12'b0, toZCheriCause(ce.cheri_exc_code)});
             end
             tagged Interrupt .i: begin
                 cause_code = zeroExtend(pack(i));
@@ -1253,7 +1228,6 @@ module mkCsrFile #(Data hartid)(CsrFile);
             scause_interrupt_reg <= cause_interrupt;
             scause_code_reg <= cause_code;
             stval_csr <= trap_val;
-            stval2_csr <= trap_val2;
             // return next pc
             Data sstatus_val = fn_sstatus_val (uxl_reg, ucrg_reg,
                                                mxr_reg, sum_reg,
@@ -1285,7 +1259,6 @@ module mkCsrFile #(Data hartid)(CsrFile);
             mcause_interrupt_reg <= cause_interrupt;
             mcause_code_reg <= cause_code;
             mtval_csr <= trap_val;
-            mtval2_csr <= trap_val2;
             // return next pc
             Data mstatus_val = fn_mstatus_val (sxl_reg, uxl_reg, ucrg_reg,
                                                tsr_reg, tw_reg,  tvm_reg,

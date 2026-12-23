@@ -22,8 +22,10 @@ include .depends.mk
 	if ! bluetcl -exec makedepend -verilog -elab  $(RTL_GEN_DIRS)  $(BSC_COMPILATION_FLAGS) $(BSC_PATH) -o $@ $(TOPFILE); then rm -f $@ && false; fi
 endif
 
-# makedepend omits the SCR table included by ISA_Decls_CHERI.
+# makedepend omits these macro tables.
 build_dir/ISA_Decls_CHERI.bo: $(REPO)/src_Core/ISA/SCRs.bsvi
+build_dir/ProcTypes.bo: $(REPO)/src_Core/RISCY_OOO/procs/lib/CSRs.bsvi \
+                       $(REPO)/src_Core/RISCY_OOO/procs/lib/Exceptions.bsvi
 
 %.bo:
 	$(info building $@)
