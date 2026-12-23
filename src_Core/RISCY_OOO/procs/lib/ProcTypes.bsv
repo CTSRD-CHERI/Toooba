@@ -279,7 +279,7 @@ typedef enum {
     Alu,
     Ld, St, Lr, Sc,
     J, Jr, Br,
-    CCall, CJAL, CJALR, Cap,
+    CJAL, CJALR, Cap,
     Auipc,
     Auipcc,
     Fpu,
@@ -307,10 +307,6 @@ typedef enum {
 } AluFunc deriving(Bits, Eq, FShow);
 
 typedef enum {
-    IncOffset
-} ModifyOffsetFunc deriving(Bits, Eq, FShow);
-
-typedef enum {
     SetBoundsExact, SetBoundsRounding, CRRL, CRAM
 } SetBoundsFunc deriving(Bits, Eq, FShow);
 
@@ -329,20 +325,12 @@ typedef struct {
     SCRType scrType;
 } SpecialRWAccess deriving (Bits, Eq, FShow);
 
-typedef enum {
-    Src2Type, Src2Addr
-} AddrSource deriving(Bits, Eq, FShow);
-
-typedef enum {
-    Src1, Src2
-} SrcSelector deriving(Bits, Eq, FShow);
-
 typedef union tagged {
-    ModifyOffsetFunc ModifyOffset;
+    void IncrementOffset;
     SetBoundsFunc SetBounds;
     Bool SetRVYBounds; // True requires exact bounds.
     SpecialRWAccess SpecialRW;
-    AddrSource SetAddr;
+    void SetAddr;
     void SealEntry;
     void AndPerm;
     void SetFlags;
@@ -598,7 +586,6 @@ typedef struct {
     CapPipe pc;
     CapPipe nextPc;
     Bool taken;
-    Bool newPcc;
     Bool mispredict;
 } ControlFlow deriving (Bits, Eq, FShow);
 
@@ -647,10 +634,6 @@ typedef Bit#(65) CapTop;
 typedef Bit#(32) ImmData; // 32-bit decoded immediate data
 
 typedef struct {
-`define CAP_CHECK_FIELD(x,s) Bool x;
-`include "CapChecks.bsvi"
-`undef CAP_CHECK_FIELD
-
     Bool check_enable;
     Bool rvy_cap_memory;
     CheckAuthoritySrc check_authority_src;
@@ -666,10 +649,6 @@ instance FShow#(CapChecks);
     function Fmt fshow(CapChecks x);
         let ret = $format("CapChecks {",
             "rn1 ", fshow(x.rn1), ", rn2 ", fshow(x.rn2));
-
-`define CAP_CHECK_FIELD(f,s) if (x.f) ret = ret + $format(", ", s);
-`include "CapChecks.bsvi"
-`undef CAP_CHECK_FIELD
 
         if (x.check_enable)
             ret = $format(ret, ", bounds check: ",
@@ -709,10 +688,7 @@ endfunction
 typedef struct {
     CapPipe     data;
     CapMem      csrData;
-    CapPipe     addr;
     ControlFlow controlFlow;
-    Maybe#(CapException) capException;
-    Maybe#(BoundsCheck) boundsCheck;
 } ExecResult deriving(Bits, FShow);
 
 // MMIO

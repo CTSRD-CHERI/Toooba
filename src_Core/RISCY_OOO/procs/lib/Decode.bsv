@@ -392,7 +392,7 @@ function DecodeResult decode(Instruction inst, Bool cap_mode);
                 fnSR: (immI[11:5] == 7'b0000000 ? Valid(tuple3(Alu, Srlw, ?)) :
                        immI[11:5] == 7'b0100000 ? Valid(tuple3(Alu, Sraw, ?)) :
                        Invalid);
-                fnCADDI: Valid(tuple3(Cap, ?, CapModify(ModifyOffset(IncOffset))));
+                fnCADDI: Valid(tuple3(Cap, ?, CapModify(IncrementOffset)));
                 default: Invalid;
             endcase;
             legalInst = isValid(mDecode);
@@ -494,8 +494,8 @@ function DecodeResult decode(Instruction inst, Bool cap_mode);
                 end
                 opCapArith: begin
                     Maybe#(Tuple2#(CapFunc,Bool)) mCapFunc = case(funct3)
-                        opCADD   : Valid(tuple2(CapModify(rs2 == 0 ? Move : ModifyOffset(IncOffset)),False));
-                        opSCADDR : Valid(tuple2(CapModify(SetAddr(Src2Addr)),False));
+                        opCADD   : Valid(tuple2(CapModify(rs2 == 0 ? Move : IncrementOffset),False));
+                        opSCADDR : Valid(tuple2(CapModify(SetAddr),False));
                         opACPERM : Valid(tuple2(CapModify(AndPerm),False));
                         opSCHI   : Valid(tuple2(CapModify(SetHigh),False));
                         opSCEQ   : Valid(tuple2(CapInspect(SetEqualExact),False));
@@ -551,7 +551,7 @@ function DecodeResult decode(Instruction inst, Bool cap_mode);
                 regs.dst = Valid(tagged Gpr rd);
                 regs.src1 = Valid(tagged Gpr rs1);
                 regs.src2 = rs2 == 0 ? Invalid : Valid(tagged Gpr rs2);
-                dInst.capFunc = CapModify(rs2 == 0 ? Move : ModifyOffset(IncOffset));
+                dInst.capFunc = CapModify(rs2 == 0 ? Move : IncrementOffset);
             end else if (funct3 == 3'b000 && funct7 == 7'b1111010) begin
                 Maybe#(CapInspectFunc) inspect = case (rs2)
                     5'b00000: Valid(GetRVYBase);
@@ -632,7 +632,7 @@ function DecodeResult decode(Instruction inst, Bool cap_mode);
                 regs.dst = Valid(tagged Gpr rd);
                 regs.src1 = Valid(tagged Gpr rs1);
                 dInst.imm = Valid(immI);
-                dInst.capFunc = CapModify(ModifyOffset(IncOffset));
+                dInst.capFunc = CapModify(IncrementOffset);
             end else if (funct3 == 3'b101 && inst[31:29] == 3'b111) begin
                 legalInst = True;
                 dInst.iType = Cap;

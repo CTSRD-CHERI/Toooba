@@ -48,26 +48,6 @@ import ISA_Decls_CHERI::*;
 import CacheUtils::*; // For CLoadTags alignment
 
 (* noinline *)
-function Maybe#(CSR_XCapCause) capChecksExec(CapPipe a, CapPipe b, CapChecks toCheck, ImmData imm);
-    function Maybe#(CSR_XCapCause) e1(CHERIException e)   = Valid(CSR_XCapCause{cheri_exc_reg: toCheck.rn1, cheri_check_type: cheriCheckBr, cheri_exc_code: e});
-    function Maybe#(CSR_XCapCause) e2(CHERIException e)   = Valid(CSR_XCapCause{cheri_exc_reg: toCheck.rn2, cheri_check_type: cheriCheckBr, cheri_exc_code: e});
-    Maybe#(CSR_XCapCause) result = Invalid;
-    if (toCheck.src1_tag                  && !isValidCap(a))
-        result = e1(cheriExcTagViolation);
-    else if (toCheck.src2_tag                  && !isValidCap(b))
-        result = e2(cheriExcTagViolation);
-    else if (toCheck.src1_unsealed_or_sentry   && isValidCap(a) && (getKind(a) != UNSEALED) && (getKind(a) != SENTRY))
-        result = e1(cheriExcSealViolation);
-    else if (toCheck.src1_unsealed_or_imm_zero && isValidCap(a) && (getKind(a) != UNSEALED) && (imm != 0))
-        result = e1(cheriExcSealViolation);
-    else if (toCheck.src1_permit_x             && !getHardPerms(a).permitExecute)
-        result = e1(cheriExcPermitXViolation);
-    else if (toCheck.src2_no_permit_x          && getHardPerms(b).permitExecute)
-        result = e2(cheriExcPermitXViolation);
-    return result;
-endfunction
-
-(* noinline *)
 function Maybe#(CSR_XCapCause) capChecksMem(CapPipe auth, CapPipe data, CapChecks toCheck, MemFunc mem_func, ByteOrTagEn byteOrTagEn);
     function Maybe#(CSR_XCapCause) eAuth(CHERIException e)   = Valid(CSR_XCapCause{cheri_exc_reg: case (toCheck.check_authority_src) matches Src1: toCheck.rn1;
                                                                                                                                              Ddc: {1'b1, pack(scrAddrDDC)};
@@ -93,9 +73,6 @@ function Maybe#(CSR_XCapCause) capChecksMem(CapPipe auth, CapPipe data, CapCheck
         result = eAuth(cheriExcPermitWViolation);
     else if (storeValidCap && !toCheck.rvy_cap_memory && !getHardPerms(auth).permitCap)
         result = eAuth(cheriExcPermitWCapViolation);
-    // XXX This line does not work with the January 2025 zcheri sail model.
-    else if (/*storeValidCap && !(getHardPerms(auth).permissionStoreLevel < getHardPerms(data).capabilityLevel)*/ False)
-        result = eAuth(cheriExcPermitWLocalCapViolation);
     return result;
 endfunction
 
@@ -213,9 +190,8 @@ function CapPipe specialRWALU(CapPipe cap, CapPipe oldCap, SpecialRWAccess scrAc
     return update_scr_via_csr(baseCap, csrOp(oldAddr, addr, scrAccess.accessFunc) & ~mask, allowSealed);
 endfunction
 
-function Tuple2#(Data, Bool) extractType(CapPipe a);
-    if      (getKind(a) == UNSEALED) return tuple2(otype_unsealed_ext, True);
-    else return tuple2(otype_sentry_ext, True);
+function Data extractType(CapPipe a);
+    return getKind(a) == UNSEALED ? otype_unsealed_ext : otype_sentry_ext;
 endfunction
 
 function CapPipe clearTagIf(CapPipe a, Bool cond);
@@ -269,14 +245,9 @@ endfunction
 (* noinline *)
 function CapPipe capModify(CapPipe a, CapPipe b, CapModifyFunc func);
     let a_mut = setValidCap(a, isValidCap(a) && getKind(a) == UNSEALED);
-    let b_mut = setValidCap(b, isValidCap(b) && getKind(b) == UNSEALED);
-    match {.a_type, .a_res} = extractType(a);
-    match {.b_type, .b_res} = extractType(b);
-    Bool sealPassthrough = !isValidCap(b) || getKind(a) != UNSEALED || !isInBounds(b, False) || getAddr(b) == otype_unsealed_ext;
-    Bool sealIllegal = getKind(b) != UNSEALED;
     Bool buildCapIllegal = !isValidCap(b) || getKind(b) != UNSEALED || !isLegal(a) || !isLegal(b) ||  (getPerms(a) & getPerms(b)) != getPerms(a) || getBase(a) < getBase(b) || getTop(a) > getTop(b); // XXX needs optimisation
     CapPipe res = (case(func) matches
-            tagged ModifyOffset .offsetOp :
+            tagged IncrementOffset :
                 incOffset(a_mut, getAddr(b)).value;
             tagged SetBounds .boundsOp    :
                 setBoundsALU(a_mut, getAddr(b), boundsOp);
@@ -292,8 +263,8 @@ function CapPipe capModify(CapPipe a, CapPipe b, CapModifyFunc func);
             end
             tagged SpecialRW .scrAccess   :
                 (scrAccess.capRead ? b : nullWithAddr(getAddr(b)));
-            tagged SetAddr .addrSource    :
-                clearTagIf(setAddr(a_mut, (addrSource == Src2Type) ? b_type : getAddr(b) ).value, (addrSource == Src2Type) ? b_res : False);
+            tagged SetAddr                :
+                setAddr(a_mut, getAddr(b)).value;
             tagged SealEntry              :
                 setKind(a_mut, SENTRY);
             tagged SetHigh:
@@ -356,7 +327,7 @@ function Data capInspect(CapPipe a, CapPipe b, CapInspectFunc func);
                tagged GetTag                 :
                    zeroExtend(pack(isValidCap(a)));
                tagged GetType                :
-                   tpl_1(extractType(a));
+                   extractType(a);
                tagged GetFlags               :
                    return zeroExtend(pack(getIntMode(a)));
                tagged GetPerm                :
@@ -421,8 +392,6 @@ function CapPipe brAddrCalc(CapPipe pc, CapPipe val, IType iType, Data imm, Bool
             let target = setAddr(base, alignedAddr);
             return clearTagIf(target.value, !target.exact || getKind(base) != UNSEALED || !isLegal(base));
         end
-        CCall:
-            return setKind(setAddrUnsafe(incOffset(val, imm).value, alignedAddr), UNSEALED);
         Jr:
             return setAddr(pc, alignedAddr).value;
         J, CJAL:
@@ -436,12 +405,8 @@ endfunction
 
 (* noinline *)
 function ExecResult basicExec(DecodedInst dInst, CapPipe rVal1, CapPipe rVal2, CapPipe pcc, CapPipe ppc, Bit #(32) orig_inst);
-    // just data, addr, and control flow
     CapPipe data = nullCap;
-    CapPipe addr = nullCap;
-
-    Bool newPcc = dInst.iType == CJALR || dInst.iType == CCall;
-    ControlFlow cf = ControlFlow{pc: pcc, nextPc: nullCap, taken: False, newPcc: newPcc, mispredict: False};
+    ControlFlow cf = ControlFlow{pc: pcc, nextPc: nullCap, taken: False, mispredict: False};
 
     Maybe#(CapPipe) capImm = isValid(getDInstImm(dInst)) ? Valid (nullWithAddr(getDInstImm(dInst).Valid)) : Invalid;
     let aluVal2 = dInst.capFunc matches tagged CapModify .cm &&& cm matches tagged SpecialRW ._ ? rVal2 : fromMaybe(rVal2, capImm);
@@ -457,15 +422,6 @@ function ExecResult basicExec(DecodedInst dInst, CapPipe rVal1, CapPipe rVal2, C
     cf.taken = aluBr(getAddr(rVal1), getAddr(rVal2), br_f);
     cf.nextPc = brAddrCalc(pcc, rVal1, dInst.iType, fromMaybe(0,getDInstImm(dInst)), cf.taken, orig_inst[1:0] == 2'b11);
 
-    Maybe#(CSR_XCapCause) capException = capChecksExec(rVal1, aluVal2, dInst.capChecks, dInst.imm.Valid);
-    if (dInst.execFunc matches tagged Br .unused) begin
-        rVal1 = cf.nextPc;
-        if (!cf.taken) dInst.capChecks.check_enable = False;
-    end
-    Maybe#(BoundsCheck) boundsCheck = prepareBoundsCheck(rVal1, aluVal2, pcc,
-                                                         nullCap, 0, 0, // These three are only used in the memory pipe
-                                                         dInst.capChecks);
-
     cf.mispredict = cf.nextPc != ppc;
 
     data = (case (dInst.iType)
@@ -474,7 +430,6 @@ function ExecResult basicExec(DecodedInst dInst, CapPipe rVal1, CapPipe rVal2, C
             Amo         : rVal2;
             J           : nullWithAddr(getAddr(link_pcc));
             CJAL        : setKind(link_pcc, SENTRY);
-            CCall       : cap_alu_result;
             CJALR       : setKind(link_pcc, SENTRY);
             Jr          : nullWithAddr(getAddr(link_pcc));
             Auipc       : nullWithAddr(getAddr(pcc) + getDInstImm(dInst).Valid);
@@ -488,12 +443,7 @@ function ExecResult basicExec(DecodedInst dInst, CapPipe rVal1, CapPipe rVal2, C
                        Scr: cast(specialRWALU(fromMaybe(rVal1, capImm), rVal2, dInst.capFunc.CapModify.SpecialRW));
                        default: nullWithAddr(alu_result);
                     endcase);
-    addr = (case (dInst.iType)
-            Ld, St, Lr, Sc, Amo : nullWithAddr(alu_result);
-            default             : cf.nextPc; //TODO should this be nullified?
-        endcase);
-
-    return ExecResult{data: data, csrData: csr_data, addr: addr, controlFlow: cf, capException: capException, boundsCheck: boundsCheck};
+    return ExecResult{data: data, csrData: csr_data, controlFlow: cf};
 endfunction
 
 (* noinline *)
@@ -501,8 +451,7 @@ function Maybe#(Trap) checkForException(
     DecodedInst dInst,
     ArchRegs regs,
     CsrDecodeInfo csrState,
-    CapMem pcc,
-    Bool fourByteInst
+    CapMem pcc
 ); // regs needed to check if x0 is a src
     Maybe#(Trap) exception = Invalid;
     let prv = csrState.prv;

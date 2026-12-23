@@ -264,7 +264,7 @@ function Bool popInst(DecodeResult dr);
     Bool doPop = False;
     Bool dst_link = linkedR(dr.regs.dst);
     Bool src1_link = linkedR(dr.regs.src1);
-    if (dr.dInst.iType == Jr || dr.dInst.iType == CJALR) begin // jalr TODO CCALL could be push
+    if (dr.dInst.iType == Jr || dr.dInst.iType == CJALR) begin // jalr
                                                               //           pop or nop (if to trampoline)
                                                               //           Add hint to architecture?
        if (!dst_link && src1_link) begin
@@ -978,7 +978,7 @@ module mkFetchStage(FetchStage);
                      // rs1 is invalid, i.e., not link: push
                      m_push_addr = Valid (push_addr);
                   end
-                  else if (dInst.iType == Jr || dInst.iType == CJALR) begin // jalr TODO CCALL could be push
+                  else if (dInst.iType == Jr || dInst.iType == CJALR) begin // jalr
                                                                             //           pop or nop (if to trampoline)
                                                                             //           Add hint to architecture?
                      if (!dst_link && src1_link) begin

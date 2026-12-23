@@ -122,8 +122,6 @@ typedef struct {
     CapPipe data; // alu compute result
     PPCVAddrCSRData csrData; // data to write CSR file, or predicted next PC if not. (For reorder buffer)
     ControlFlow controlFlow;
-    Maybe#(CSR_XCapCause) capException;
-    Maybe#(BoundsCheck) check;
     // speculation
     Maybe#(SpecTag) spec_tag;
 `ifdef RVFI
@@ -429,10 +427,6 @@ module mkAluExePipeline#(AluExeInput inIfc)(AluExePipeline);
             doAssert(!exec_result.controlFlow.mispredict, "Scr inst cannot mispredict");
             doAssert(cast(exec_result.controlFlow.nextPc) == x.ppc && x.ppc == addPc(x.pc, 4), "Scr inst ppc = pc+4");
         end
-`ifdef MELTDOWN_CF_MITIGATION
-        // This condition can eliminate Meltdown-CF vulnerabilities for exception conditions that don't need the bounds check result.
-        if (isValid(exec_result.capException)) exec_result.data = setValidCap(exec_result.data, False);
-`endif
         // send bypass
         if(x.dst matches tagged Valid .dst) begin
             inIfc.sendBypass[exeSendBypassPort].send(dst.indx, exec_result.data);
@@ -456,8 +450,6 @@ module mkAluExePipeline#(AluExeInput inIfc)(AluExePipeline);
                 isCompressed: x.orig_inst[1:0] != 2'b11,
                 data: exec_result.data,
                 csrData: is_scr_or_csr ? CSRData (exec_result.csrData) : PPC (cast(exec_result.controlFlow.nextPc)),
-                capException: exec_result.capException,
-                check: exec_result.boundsCheck,
 `ifdef RVFI
                 traceBundle: ExtraTraceBundle{
                     regWriteData: getAddr(exec_result.data),
@@ -487,15 +479,6 @@ module mkAluExePipeline#(AluExeInput inIfc)(AluExePipeline);
             inIfc.writeRegFile(dst.indx, x.data);
         end
 
-        if (x.check matches tagged Valid .check &&& x.capException matches tagged Invalid) begin
-            if (!(                         (check.check_low  >= check.authority_base) &&
-                  (check.check_inclusive ? (check.check_high <= check.authority_top )
-                                         : (check.check_high <  check.authority_top ))))
-                x.capException = Valid(CSR_XCapCause{ cheri_exc_reg: check.authority_idx
-                                                    , cheri_check_type: cheriCheckBr
-                                                    , cheri_exc_code: cheriExcLengthViolation});
-        end
-
         // update the instruction in the reorder buffer.
         inIfc.rob_setExecuted(
             x.tag,
@@ -503,7 +486,7 @@ module mkAluExePipeline#(AluExeInput inIfc)(AluExePipeline);
             x.data,
 `endif
             x.csrData,
-            x.capException
+            Invalid
 `ifdef RVFI
             , x.traceBundle
 `endif
@@ -514,20 +497,6 @@ module mkAluExePipeline#(AluExeInput inIfc)(AluExePipeline);
         $display("KONATAS\t%0d\t%0d\t0\tAlu4\t%0d", cur_cycle, x.u_id, cur_cycle);
         $fflush;
 `endif
-`ifdef PERFORMANCE_MONITORING
-`ifdef CONTRACTS_VERIFY
-        // get PC and PPC
-        let pc = getAddr(x.controlFlow.pc);
-        let ppc = getAddr(x.controlFlow.nextPc);
-        let validPc = x.isCompressed ? (pc + 2) : (pc + 4);
-        if(x.capException matches tagged Valid .exc &&& (ppc != validPc)) begin
-            EventsTransExe events = unpack(0);
-            events.evt_WILD_EXCEPTION = 1;
-            events_reg[0] <= events;
-        end
-`endif
-`endif
-
         let train_spec_bits = 0;
 `ifdef NO_SPEC_TRAINING
         train_spec_bits = exeToFin.spec_bits;
@@ -541,7 +510,7 @@ module mkAluExePipeline#(AluExeInput inIfc)(AluExePipeline);
             doAssert(isValid(x.spec_tag), "mispredicted branch must have spec tag");
             inIfc.redirect(cast(x.controlFlow.nextPc), validValue(x.spec_tag), x.tag, exeToFin.spec_bits);
             // must be a branch, train branch predictor
-            doAssert(x.iType == Jr || x.iType == CJALR || x.iType == CCall || x.iType == Br, "only jr, br, cjalr, and ccall can mispredict");
+            doAssert(x.iType == Jr || x.iType == CJALR || x.iType == Br, "only jr, br, and cjalr can mispredict");
             inIfc.fetch_train_predictors(ToSpecFifo {
                 data: FetchTrainBP {
                     pc: cast(x.controlFlow.pc),
@@ -576,7 +545,7 @@ module mkAluExePipeline#(AluExeInput inIfc)(AluExePipeline);
             // train branch predictor if needed
             // since we can only do 1 training in a cycle, split the rule
             // XXX not training JAL, reduce chance of conflicts
-            if(x.iType == Jr || x.iType == CJALR || x.iType == CCall || x.iType == Br) begin
+            if(x.iType == Jr || x.iType == CJALR || x.iType == Br) begin
                 inIfc.fetch_train_predictors(ToSpecFifo {
                     data: FetchTrainBP {
                         pc: cast(x.controlFlow.pc),

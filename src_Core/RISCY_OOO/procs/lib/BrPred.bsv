@@ -56,7 +56,7 @@ function Maybe#(CapMem) decodeBrPred( CapMem pc, DecodedInst dInst, Bool histTak
     end else begin
       nextPc = tagged Valid pcPlusN;
     end
-  end else if( dInst.iType == Jr || dInst.iType == CCall || dInst.iType == CJALR ) begin
+  end else if( dInst.iType == Jr || dInst.iType == CJALR ) begin
     // target is unknown until RegFetch
     nextPc = tagged Invalid;
   end else begin
