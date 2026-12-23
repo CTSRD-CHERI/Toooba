@@ -106,6 +106,10 @@ function Maybe#(SCR) csrToScr(Bit#(12) addr);
     endcase);
 endfunction
 
+function Bool isThreadIdScr(SCR scr);
+    return scr == scrAddrUTIDC || scr == scrAddrSTIDC || scr == scrAddrMTIDC;
+endfunction
+
 function CapPipe update_scr_via_csr (CapPipe old_scr, WordXL new_csr, Bool allow_sealed);
     let new_scr = setAddr(old_scr, new_csr);
     let ret = new_scr.value;

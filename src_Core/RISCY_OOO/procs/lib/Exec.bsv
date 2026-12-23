@@ -174,20 +174,25 @@ function CapPipe specialRWALU(CapPipe cap, CapPipe oldCap, SpecialRWAccess scrAc
             Set: (oldAddr | val);
             Clear: (oldAddr & ~val);
         endcase;
+    Bool threadId = scrAccess.scrType == ThreadID;
     let addr = getAddr(cap);
     let oldAddr = getAddr(oldCap);
     let baseCap = scrAccess.capUpdate ? cap : oldCap;
     let mask = case (scrAccess.scrType)
                    TVEC: 64'h2;
                    EPC: 64'h1;
-                   Normal: 64'h0;
+                   ThreadID, Normal: 64'h0;
                endcase;
     let allowSealed = case (scrAccess.scrType)
                         EPC : (addr[0] == 1'b0 && scrAccess.capUpdate);
                         TVEC : False;
+                        ThreadID: False;
                         Normal: scrAccess.capUpdate;
                       endcase;
-    return update_scr_via_csr(baseCap, csrOp(oldAddr, addr, scrAccess.accessFunc) & ~mask, allowSealed);
+    let result = update_scr_via_csr(baseCap, csrOp(oldAddr, addr, scrAccess.accessFunc) & ~mask, allowSealed);
+    if (threadId && scrAccess.capUpdate)
+        result = cap;
+    return clearTagIf(result, threadId && !isLegal(baseCap));
 endfunction
 
 function Data extractType(CapPipe a);
@@ -533,13 +538,12 @@ function Maybe#(Trap) checkForException(
         Bool writes_scr = dInst.iType == Scr;
         Bool read_only  = (scr == scrAddrPCC);
         Bool write_deny = (writes_scr && read_only);
+        Bool threadId = isThreadIdScr(scr);
         Bool asr_allow = getHardPerms(pcc).accessSysRegs
                     || scr == scrAddrDDC
                     || scr == scrAddrPCC
-                    || (scr == scrAddrUTIDC && !writes_scr)
-                    || (scr == scrAddrSTIDC && !writes_scr)
-                    || (scr == scrAddrMTIDC && !writes_scr);
-        if(!scr_has_priv || unimplemented || write_deny) begin
+                    || (threadId && !writes_scr);
+        if(!scr_has_priv || unimplemented || write_deny || (threadId && !asr_allow)) begin
             exception = Valid (Exception (excIllegalInst));
         end else if (!asr_allow) begin
             exception = Valid (CapException (CSR_XCapCause {cheri_exc_reg: {1'b1, pack(scrAddrPCC)}, cheri_check_type: cheriCheckFetch, cheri_exc_code: cheriExcPermitASRViolation}));

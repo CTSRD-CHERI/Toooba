@@ -316,7 +316,7 @@ typedef enum {
 } CSRAccessFunc deriving(Bits, Eq, FShow);
 
 typedef enum {
-    TVEC, EPC, Normal
+    TVEC, EPC, ThreadID, Normal
 } SCRType deriving(Bits, Eq, FShow);
 
 typedef struct {
