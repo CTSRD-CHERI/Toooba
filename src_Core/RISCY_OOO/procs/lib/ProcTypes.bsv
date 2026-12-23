@@ -363,12 +363,14 @@ typedef union tagged {
     void SetRVYMode;
     void ClearRVYPerms;
     void SealRVYEntry;
+    Bool ReconstructRVYCap; // True clears the seal and requires a tagged sentry template.
     void CZeroEqz;
     void CZeroNez;
 } CapModifyFunc deriving(Bits, Eq, FShow);
 
 typedef union tagged {
     void TestSubset;
+    void TestRVYSubset;
     void SetEqualExact;
     void GetLen;
     void GetBase;

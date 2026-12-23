@@ -570,8 +570,15 @@ function DecodeResult decode(Instruction inst, Bool cap_mode);
                 regs.src1 = Valid(tagged Gpr rs1);
                 dInst.capFunc = CapInspect(inspect.Valid);
             end else if (funct3 == 3'b000) begin
+                Maybe#(CapInspectFunc) inspect = case (funct7)
+                    7'b0000110: Valid(SetEqualExact);
+                    7'b0001110: Valid(TestRVYSubset);
+                    default: Invalid;
+                endcase;
                 Maybe#(CapModifyFunc) modify = case (funct7)
                     7'b0000001: Valid(SetHigh);
+                    7'b0000111: Valid(ReconstructRVYCap(True));
+                    7'b0001111: Valid(ReconstructRVYCap(False));
                     7'b0001011: Valid(SetRVYAddr);
                     7'b0010011: Valid(ClearRVYPerms);
                     7'b0011011: Valid(SetRVYBounds(True));
@@ -583,12 +590,12 @@ function DecodeResult decode(Instruction inst, Bool cap_mode);
                 endcase;
                 Bool sealEntry = funct7 == 7'b0010111;
                 Bool alignmentMask = funct7 == 7'b1111000;
-                legalInst = isValid(modify);
+                legalInst = isValid(inspect) || isValid(modify);
                 dInst.iType = Cap;
                 regs.dst = Valid(tagged Gpr rd);
                 regs.src1 = Valid(tagged Gpr (alignmentMask ? 0 : sealEntry ? rs2 : rs1));
                 regs.src2 = sealEntry ? Invalid : Valid(tagged Gpr (alignmentMask ? rs1 : rs2));
-                dInst.capFunc = CapModify(modify.Valid);
+                dInst.capFunc = isValid(inspect) ? CapInspect(inspect.Valid) : CapModify(modify.Valid);
             end else if (funct3 == f3_LY || funct3 == f3_SY || funct3 == f3_RVY_AMO) begin
                 Bool isAtomic = funct3 == f3_RVY_AMO;
                 Maybe#(Tuple2#(IType, MemFunc)) memOp = case (funct3)

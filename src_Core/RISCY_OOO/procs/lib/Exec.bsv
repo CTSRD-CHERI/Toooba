@@ -274,6 +274,16 @@ function Bit#(24) rvyPerms(CapPipe a);
             pack(hard.permitStore)};
 endfunction
 
+// RV64Y has one capability-level bit, so the permission subset test
+// also enforces candidate.level <= authority.level.
+function Bool isRVYSubset(CapPipe candidate, CapPipe authority);
+    let candidatePerms = rvyPerms(candidate);
+    return isLegal(candidate) && isLegal(authority) &&
+           (candidatePerms & rvyPerms(authority)) == candidatePerms &&
+           getBase(candidate) >= getBase(authority) &&
+           getTop(candidate) <= getTop(authority);
+endfunction
+
 function CapPipe clearRVYPerms(CapPipe a, Data mask);
     Bit#(24) kept = rvyPerms(a) & ~truncate(mask);
     HardPerms hard = HardPerms {
@@ -359,6 +369,12 @@ function CapPipe capModify(CapPipe a, CapPipe b, CapModifyFunc func);
                 clearRVYPerms(a, getAddr(b));
             tagged SealRVYEntry           :
                 setKind(clearTagIf(a_mut, !isLegal(a)), SENTRY);
+            tagged ReconstructRVYCap .unseal : begin
+                CapPipe result = unseal ? setKind(b, UNSEALED) : b;
+                Bool validTemplate = !unseal || (isValidCap(b) && getKind(b) == SENTRY);
+                Bool valid = isValidCap(a_mut) && validTemplate && isRVYSubset(result, a);
+                setValidCap(result, valid);
+            end
             tagged CZeroEqz               :
                 ((getAddr(b) == 0) ? nullCap : a);
             tagged CZeroNez               :
@@ -396,6 +412,8 @@ function Data capInspect(CapPipe a, CapPipe b, CapInspectFunc func);
                                    && (getBase(a) >= getBase(b))
                                    && (getTop(a) <= getTop(b))));
                end
+               tagged TestRVYSubset          :
+                   zeroExtend(pack(isValidCap(a) == isValidCap(b) && isRVYSubset(b, a)));
                tagged SetEqualExact          :
                    zeroExtend(pack(toMem(a) == toMem(b)));
                tagged GetLen                 :
