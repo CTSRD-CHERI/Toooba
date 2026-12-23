@@ -119,6 +119,19 @@ function CapPipe update_scr_via_csr (CapPipe old_scr, WordXL new_csr, Bool allow
     return ret;
 endfunction
 
+function CapPipe updateTrapVector(CapPipe cap, WordXL value);
+    Bool vectorMode = value[0] == 1'b1;
+    // Match CVA6: direct targets are 4-byte aligned and vector tables are
+    // 256-byte aligned. MODE[1] is hardwired to zero.
+    WordXL base = vectorMode ? {value[63:8], 8'b0} : {value[63:2], 2'b0};
+    let result = update_scr_via_csr(cap, base | zeroExtend(pack(vectorMode)), False);
+    let baseAddr = setAddr(result, base);
+    // The Sail profile includes Sscofpmf, whose interrupt cause is 13.
+    let lastVector = setAddr(result, base + (13 << 2));
+    return setValidCap(result, isValidCap(result) && isLegal(cap) &&
+                       baseAddr.exact && (!vectorMode || lastVector.exact));
+endfunction
+
 RegName cCallRD = 31;
 
 // Instruction field encodings

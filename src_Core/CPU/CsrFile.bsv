@@ -353,8 +353,11 @@ module mkStatsCsr(StatsCsr);
     endmethod
 endmodule
 
-function Reg#(Data) scrToCsr(Reg#(CapReg) scr) = interface Reg
-        method _write (x) = action CapPipe scr_pipe = cast(scr); scr <= cast(setAddr(scr_pipe, x).value); endaction;
+function Reg#(Data) scrToCsr(Reg#(CapReg) scr, Bool trapVector) = interface Reg
+        method Action _write(Data x);
+          CapPipe scr_pipe = cast(scr);
+          scr <= cast(trapVector ? updateTrapVector(scr_pipe, x) : setAddr(scr_pipe, x).value);
+        endmethod
         method Data _read;
           CapPipe scr_pipe = cast(scr);
           return getAddr(scr_pipe);
@@ -885,10 +888,10 @@ module mkCsrFile #(Data hartid)(CsrFile);
             // Supervisor CSRs
             csrAddrSSTATUS:    sstatus_csr;
             csrAddrSIE:        sie_csr;
-            csrAddrSTVEC:      scrToCsr(stcc_reg); // Only accessed by debugger. CPU accesses decoded into cspecialrw
+            csrAddrSTVEC:      scrToCsr(stcc_reg, True); // Only accessed by debugger. CPU accesses decoded into cspecialrw
             csrAddrSCOUNTEREN: scounteren_csr;
             csrAddrSSCRATCH:   sscratch_csr;
-            csrAddrSEPC:       scrToCsr(sepcc_reg[1]); // Only accessed by debugger. CPU accesses decoded into cspecialrw
+            csrAddrSEPC:       scrToCsr(sepcc_reg[1], False); // Only accessed by debugger. CPU accesses decoded into cspecialrw
             csrAddrSCAUSE:     scause_csr;
             csrAddrSTVAL:      stval_csr;
             csrAddrSIP:        sip_csr;
@@ -899,10 +902,10 @@ module mkCsrFile #(Data hartid)(CsrFile);
             csrAddrMEDELEG:    medeleg_csr;
             csrAddrMIDELEG:    mideleg_csr;
             csrAddrMIE:        mie_csr;
-            csrAddrMTVEC:      scrToCsr(mtcc_reg); // Only accessed by debugger. CPU accesses decoded into cspecialrw
+            csrAddrMTVEC:      scrToCsr(mtcc_reg, True); // Only accessed by debugger. CPU accesses decoded into cspecialrw
             csrAddrMCOUNTEREN: mcounteren_csr;
             csrAddrMSCRATCH:   mscratch_csr;
-            csrAddrMEPC:       scrToCsr(mepcc_reg[1]); // Only accessed by debugger. CPU accesses decoded into cspecialrw
+            csrAddrMEPC:       scrToCsr(mepcc_reg[1], False); // Only accessed by debugger. CPU accesses decoded into cspecialrw
             csrAddrMCAUSE:     mcause_csr;
             csrAddrMTVAL:      mtval_csr;
             csrAddrMIP:        mip_csr;
@@ -940,7 +943,7 @@ module mkCsrFile #(Data hartid)(CsrFile);
 
 `ifdef INCLUDE_GDB_CONTROL
             csrAddrDCSR:       rg_dcsr;    // TODO: take NMI into account (cf. Piccolo/Flute)
-            csrAddrDPC:        scrToCsr(rg_dpc);
+            csrAddrDPC:        scrToCsr(rg_dpc, False);
             csrAddrDSCRATCH0:  rg_dscratch0;
             csrAddrDSCRATCH1:  rg_dscratch1;
 `endif
@@ -1201,9 +1204,8 @@ module mkCsrFile #(Data hartid)(CsrFile);
         endcase
         // function to figure out next PC
         function CapPipe getNextPcc(CapPipe tcc);
-            let tvec = getAddr(tcc); // Note this is not actually mtcc: addr rather than offset
-            let mode_low = tvec[0]; // Valid because bottom 2 bits of base must be zero (enforced on write)
-            // tvec[1] must be 1 here.
+            let tvec = getAddr(tcc);
+            let mode_low = tvec[0]; // The legalized mode is in bit 0.
             let base_hi = tvec[63:2];
             Addr base = {base_hi, 2'b0};
             if(mode_low == 1 && cause_interrupt == 1) begin

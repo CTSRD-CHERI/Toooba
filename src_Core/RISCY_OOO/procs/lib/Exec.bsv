@@ -178,10 +178,10 @@ function CapPipe specialRWALU(CapPipe cap, CapPipe oldCap, SpecialRWAccess scrAc
     let addr = getAddr(cap);
     let oldAddr = getAddr(oldCap);
     let baseCap = scrAccess.capUpdate ? cap : oldCap;
+    let newAddr = csrOp(oldAddr, addr, scrAccess.accessFunc);
     let mask = case (scrAccess.scrType)
-                   TVEC: 64'h2;
                    EPC: 64'h1;
-                   YlenNew, Normal: 64'h0;
+                   default: 64'h0;
                endcase;
     let allowSealed = case (scrAccess.scrType)
                         EPC : (addr[0] == 1'b0 && scrAccess.capUpdate);
@@ -189,7 +189,8 @@ function CapPipe specialRWALU(CapPipe cap, CapPipe oldCap, SpecialRWAccess scrAc
                         YlenNew: False;
                         Normal: scrAccess.capUpdate;
                       endcase;
-    let result = update_scr_via_csr(baseCap, csrOp(oldAddr, addr, scrAccess.accessFunc) & ~mask, allowSealed);
+    let result = scrAccess.scrType == TVEC ? updateTrapVector(baseCap, newAddr) :
+                 update_scr_via_csr(baseCap, newAddr & ~mask, allowSealed);
     if (ylenNew && scrAccess.capUpdate)
         result = cap;
     return clearTagIf(result, ylenNew && !isLegal(baseCap));
