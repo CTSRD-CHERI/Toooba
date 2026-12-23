@@ -48,10 +48,9 @@ import ISA_Decls_CHERI::*;
 import CacheUtils::*; // For CLoadTags alignment
 
 (* noinline *)
-function Maybe#(CSR_XCapCause) capChecksExec(CapPipe a, CapPipe b, CapPipe ddc, CapChecks toCheck, ImmData imm);
+function Maybe#(CSR_XCapCause) capChecksExec(CapPipe a, CapPipe b, CapChecks toCheck, ImmData imm);
     function Maybe#(CSR_XCapCause) e1(CHERIException e)   = Valid(CSR_XCapCause{cheri_exc_reg: toCheck.rn1, cheri_check_type: cheriCheckBr, cheri_exc_code: e});
     function Maybe#(CSR_XCapCause) e2(CHERIException e)   = Valid(CSR_XCapCause{cheri_exc_reg: toCheck.rn2, cheri_check_type: cheriCheckBr, cheri_exc_code: e});
-    function Maybe#(CSR_XCapCause) eDDC(CHERIException e) = Valid(CSR_XCapCause{cheri_exc_reg: {1'b1, pack(scrAddrDDC)}, cheri_check_type: cheriCheckBr, cheri_exc_code: e});
     Maybe#(CSR_XCapCause) result = Invalid;
     if (toCheck.src1_tag                  && !isValidCap(a))
         result = e1(cheriExcTagViolation);
@@ -486,53 +485,36 @@ function Bool aluBr(Data a, Data b, BrFunc brFunc);
 endfunction
 
 (* noinline *)
-function CapPipe brAddrCalc(CapPipe pc, CapPipe val, IType iType, Data imm, Bool taken, Bit #(32) orig_inst, Bool cap);
-    CapPipe pcPlusN = addPc(pc, ((orig_inst [1:0] == 2'b11) ? 4 : 2));
+function CapPipe brAddrCalc(CapPipe pc, CapPipe val, IType iType, Data imm, Bool taken, Bool fourByteInst);
+    CapPipe pcPlusN = addPc(pc, fourByteInst ? 4 : 2);
+    Data addr = getAddr(val) + imm;
+    Data alignedAddr = {addr[63:1], 1'b0};
 
-    //if (!cap) val = setOffset(pc, getAddr(val)).value;
-    //CapPipe branchTarget = incOffset(pc, imm).value;
-    //CapPipe jumpTarget = incOffset(val, imm).value;
-
-    CapPipe nextPc = pc;
-    Data offset = imm;
-    Bool doInc = True;
-    if (iType==Jr || iType==CCall || iType ==CJALR) begin
-        if (cap) nextPc = val;
-        else begin
-          offset = getAddr(val) + imm;
-          doInc = False;
+    case (iType)
+        CJALR: begin
+`ifdef ZCHERI
+            // Only an even sentry address with a zero immediate can be unsealed.
+            CapPipe base = (imm == 0 && getAddr(val)[0] == 0) ? setKind(val, UNSEALED) : val;
+            let target = setAddr(base, alignedAddr);
+            return clearTagIf(target.value, !target.exact || getKind(base) != UNSEALED || !isLegal(base));
+`else
+            let target = incOffset(val, imm).value;
+            return setKind(setAddrUnsafe(target, alignedAddr), UNSEALED);
+`endif
         end
-    end
-    CapPipe targetAddr = ?;
-    if(doInc) targetAddr = modifyOffset(nextPc, offset, doInc).value;
-    else targetAddr = setAddr(nextPc, offset).value;
-    // jumpTarget.address[0] = 1'b0;
-    targetAddr = setAddrUnsafe(targetAddr, {truncateLSB(getAddr(targetAddr)), 1'b0});
-    targetAddr = setKind(targetAddr, UNSEALED); // It is checked elsewhere that we have an unsealed cap already, or sentry if permitted
-
-    return (case (iType)
-            J, CJAL, Jr, CCall, CJALR: targetAddr;
-            Br      : (taken ? targetAddr : pcPlusN);
-            default : pcPlusN;
-        endcase);
+        CCall:
+            return setKind(setAddrUnsafe(incOffset(val, imm).value, alignedAddr), UNSEALED);
+        Jr:
+            return setAddr(pc, alignedAddr).value;
+        J, CJAL:
+            return incOffset(pc, imm).value;
+        Br:
+            return taken ? incOffset(pc, imm).value : pcPlusN;
+        default:
+            return pcPlusN;
+    endcase
 endfunction
-/*
-(* noinline *)
-function ControlFlow getControlFlow(DecodedInst dInst, Data rVal1, Data rVal2, Addr pc, Addr ppc, Bit #(32) orig_inst);
-    ControlFlow cf = unpack(0);
 
-    Bool taken = dInst.execFunc matches tagged Br .br_f ? aluBr(rVal1, rVal2, br_f) : False;
-    Addr nextPc = brAddrCalc(pc, rVal1, dInst.iType, validValue(getDInstImm(dInst)), taken, orig_inst);
-    Bool mispredict = nextPc != ppc;
-
-    cf.pc = pc;
-    cf.nextPc = nextPc;
-    cf.taken = taken;
-    cf.mispredict = mispredict;
-
-    return cf;
-endfunction
-*/
 (* noinline *)
 function ExecResult basicExec(DecodedInst dInst, CapPipe rVal1, CapPipe rVal2, CapPipe pcc, CapPipe ppc, Bit #(32) orig_inst);
     // just data, addr, and control flow
@@ -554,9 +536,9 @@ function ExecResult basicExec(DecodedInst dInst, CapPipe rVal1, CapPipe rVal2, C
     // Default branch function is not taken
     BrFunc br_f = dInst.execFunc matches tagged Br .br_f ? br_f : NT;
     cf.taken = aluBr(getAddr(rVal1), getAddr(rVal2), br_f);
-    cf.nextPc = brAddrCalc(pcc, rVal1, dInst.iType, fromMaybe(0,getDInstImm(dInst)), cf.taken, orig_inst, newPcc);
+    cf.nextPc = brAddrCalc(pcc, rVal1, dInst.iType, fromMaybe(0,getDInstImm(dInst)), cf.taken, orig_inst[1:0] == 2'b11);
 
-    Maybe#(CSR_XCapCause) capException = capChecksExec(rVal1, aluVal2, nullCap, dInst.capChecks, dInst.imm.Valid);
+    Maybe#(CSR_XCapCause) capException = capChecksExec(rVal1, aluVal2, dInst.capChecks, dInst.imm.Valid);
     if (dInst.execFunc matches tagged Br .unused) begin
         rVal1 = cf.nextPc;
         if (!cf.taken) dInst.capChecks.check_enable = False;
@@ -565,7 +547,6 @@ function ExecResult basicExec(DecodedInst dInst, CapPipe rVal1, CapPipe rVal2, C
                                                          nullCap, 0, 0, // These three are only used in the memory pipe
                                                          dInst.capChecks);
 
-    cf.nextPc = setKind(cf.nextPc, UNSEALED);
     cf.mispredict = cf.nextPc != ppc;
 
     data = (case (dInst.iType)
@@ -711,6 +692,9 @@ function Maybe#(Trap) checkForException(
         end
     end
 
+`ifdef ZCHERI
+    return exception;
+`else
     // Check that the end of the instruction is in bounds of PCC.
     CapPipe pcc_end = cast(addPc(pcc, (fourByteInst?4:2)));
     CapPipe pcc_start = cast(pcc);
@@ -726,6 +710,7 @@ function Maybe#(Trap) checkForException(
     else retval = exception;
 
     return retval;
+`endif
 endfunction
 
 // check mem access misaligned: byteEn is unshifted (just from Decode)

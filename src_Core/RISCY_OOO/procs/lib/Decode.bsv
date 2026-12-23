@@ -743,11 +743,13 @@ function DecodeResult decode(Instruction inst, Bool cap_mode);
             dInst.imm = Valid(immJ);
             dInst.csr = tagged Invalid;
             dInst.execFunc = tagged Br AT;
+`ifndef ZCHERI
             dInst.capChecks.check_enable = True;
             dInst.capChecks.check_authority_src = Pcc;
             dInst.capChecks.check_low_src = Src1Addr;
             dInst.capChecks.check_high_src = Src1AddrPlus2;
             dInst.capChecks.check_inclusive = True;
+`endif
         end
 
         opcJalr: begin
@@ -760,13 +762,13 @@ function DecodeResult decode(Instruction inst, Bool cap_mode);
 
             if (funct3 == 0) legalInst = True;
 
+            dInst.iType = cap_mode ? CJALR : Jr;
+`ifndef ZCHERI
             dInst.capChecks.check_enable = True;
             dInst.capChecks.check_low_src = Src1Addr;
             dInst.capChecks.check_high_src = Src1AddrPlus2;
             dInst.capChecks.check_inclusive = True;
             if (cap_mode) begin
-                dInst.iType = CJALR;
-
                 dInst.capChecks.src1_tag = True;
                 dInst.capChecks.src1_permit_x = True;
                 dInst.capChecks.src1_unsealed_or_sentry = True;
@@ -775,10 +777,9 @@ function DecodeResult decode(Instruction inst, Bool cap_mode);
                 dInst.capChecks.check_authority_src = Src1;
             end
             else begin
-                dInst.iType = Jr;
-
                 dInst.capChecks.check_authority_src = Pcc;
             end
+`endif
         end
 
         opcBranch: begin
@@ -800,11 +801,13 @@ function DecodeResult decode(Instruction inst, Bool cap_mode);
             regs.src2 = Valid(tagged Gpr rs2);
             dInst.imm = Valid(immB);
             dInst.csr = tagged Invalid;
+`ifndef ZCHERI
             dInst.capChecks.check_enable = True;
             dInst.capChecks.check_authority_src = Pcc;
             dInst.capChecks.check_low_src = Src1Addr;
             dInst.capChecks.check_high_src = Src1AddrPlus2;
             dInst.capChecks.check_inclusive = True;
+`endif
         end
 
         opcLoad: begin

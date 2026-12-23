@@ -472,8 +472,14 @@ module mkCsrFile #(Data hartid)(CsrFile);
     Reg#(Bit#(1)) medeleg_15_reg <- mkCsrReg(0); // cause 15
     Reg#(Bit#(3)) medeleg_13_11_reg <- mkCsrReg(0); // case 13-11
     Reg#(Bit#(10)) medeleg_9_0_reg <- mkCsrReg(0); // cause 9-0
+`ifdef ZCHERI
+    Reg#(Bit#(1)) medeleg_32_reg <- mkCsrReg(0); // RVY instruction capability fault
+    Reg#(Bit#(35)) medeleg_upper = concatReg3(readOnlyReg(31'b0), medeleg_32_reg, readOnlyReg(3'b0));
+`else
+    Reg#(Bit#(35)) medeleg_upper = readOnlyReg(0);
+`endif
     Reg#(Data) medeleg_csr = concatReg8(
-        readOnlyReg(35'b0), medeleg_28_reg,
+        medeleg_upper, medeleg_28_reg,
         readOnlyReg(12'b0), medeleg_15_reg,
         readOnlyReg(1'b0), medeleg_13_11_reg,
         readOnlyReg(1'b0), medeleg_9_0_reg

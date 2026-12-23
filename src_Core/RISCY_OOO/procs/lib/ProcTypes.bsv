@@ -462,7 +462,7 @@ instance FShow#(RVRoundMode);
 endinstance
 
 // bsc doesn't like the name colliding with Trap's Exception
-typedef struct { Bit#(5) code; } ExceptionS deriving(Bits, Eq);
+typedef struct { Bit#(6) code; } ExceptionS deriving(Bits, Eq);
 typedef ExceptionS Exception;
 
 `define Exception(n, v) Exception exc``n = ExceptionS { code: v };
