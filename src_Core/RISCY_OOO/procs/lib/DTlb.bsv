@@ -93,6 +93,7 @@ typedef struct {
     // may get page fault: i.e. hit invalid page or
     // get non-leaf page at last-level page table
     Maybe#(TlbEntry) entry;
+    Bool accessFault;
     DTlbReqIdx id;
 } DTlbTransRsFromP deriving(Bits, Eq, FShow);
 
@@ -304,7 +305,7 @@ module mkDTlb#(
                 // fill TLB, and record resp
                 tlb.addEntry(en);
                 let trans_addr = translate(r.addr, en.ppn, en.level);
-                pendResp[idx] <= tuple3(trans_addr, Invalid, permCheck.allowCap);
+                pendResp[idx] <= tuple3(trans_addr, Invalid, permCheck.capLoadMode);
                 if(verbose) begin
                     $display("[DTLB] refill: idx %d; ", idx, fshow(r),
                              "; ", fshow(trans_addr));
@@ -313,7 +314,7 @@ module mkDTlb#(
             else begin
                 // page fault
                 PTEException fault = permCheck.excCode;
-                pendResp[idx] <= tuple3(?, Valid (fault), False);
+                pendResp[idx] <= tuple3(?, Valid (fault), CapLoadClear);
                 if(verbose) begin
                     $display("[DTLB] refill no permission: idx %d; ", idx, fshow(r));
                 end
@@ -321,8 +322,10 @@ module mkDTlb#(
         end
         else begin
             // page fault
-            Exception fault = r.write ? excStorePageFault : excLoadPageFault;
-            pendResp[idx] <= tuple3(?, Valid (pteExc(fault)), False);
+            Exception fault = pRs.accessFault ?
+                              (r.write ? excStoreAccessFault : excLoadAccessFault) :
+                              (r.write ? excStorePageFault : excLoadPageFault);
+            pendResp[idx] <= tuple3(?, Valid (pteExc(fault)), CapLoadClear);
             if(verbose) $display("[DTLB] refill page fault: idx %d; ", idx, fshow(r));
         end
 
@@ -463,7 +466,7 @@ module mkDTlb#(
         // (Because we are always non speculative in M mode)
         if (!vm_info.sanctum_authShared && outOfProtectionDomain(vm_info, r.addr))begin
             pendWait[idx] <= None;
-            pendResp[idx] <= tuple3(?, Valid (excLoadAccessFault), False);
+            pendResp[idx] <= tuple3(?, Valid (pteExc(excLoadAccessFault)), CapLoadClear);
         end
 `else
         // No security check
@@ -478,7 +481,7 @@ module mkDTlb#(
                 // page fault
                 Exception fault = r.write ? excStorePageFault : excLoadPageFault;
                 pendWait[idx] <= None;
-                pendResp[idx] <= tuple3(?, Valid (pteExc(fault)), False);
+                pendResp[idx] <= tuple3(?, Valid (pteExc(fault)), CapLoadClear);
                 if(verbose) $display("[DTLB] req invalid virtual address: idx %d; ", idx, fshow(r));
             end else if (trans_result.hit) begin
                 // TLB hit
@@ -503,7 +506,7 @@ module mkDTlb#(
                     // translate addr
                     Addr trans_addr = translate(r.addr, entry.ppn, entry.level);
                     pendWait[idx] <= None;
-                    pendResp[idx] <= tuple3(trans_addr, Invalid, permCheck.allowCap);
+                    pendResp[idx] <= tuple3(trans_addr, Invalid, permCheck.capLoadMode);
                     if(verbose) begin
                         $display("[DTLB] req (hit): idx %d; ", idx, fshow(r),
                                  "; ", fshow(trans_result));
@@ -519,7 +522,7 @@ module mkDTlb#(
                     // page fault
                     PTEException fault = permCheck.excCode;
                     pendWait[idx] <= None;
-                    pendResp[idx] <= tuple3(?, Valid (fault), False);
+                    pendResp[idx] <= tuple3(?, Valid (fault), CapLoadClear);
                     if(verbose) $display("[DTLB] req no permission: idx %d; ", idx, fshow(r));
                 end
             end
@@ -561,7 +564,7 @@ module mkDTlb#(
         else begin
             // bare mode
             pendWait[idx] <= None;
-            pendResp[idx] <= tuple3(r.addr, Invalid, True);
+            pendResp[idx] <= tuple3(r.addr, Invalid, CapLoadPreserve);
             if(verbose) $display("DTLB %m req (bare): ", fshow(r));
         end
 

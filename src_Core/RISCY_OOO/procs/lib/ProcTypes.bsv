@@ -481,13 +481,11 @@ typedef 12 InterruptNum;    // Without debugger
 
 typedef struct {
     Exception exception;
-    Bit#(2) tval2Code;
 } PTEException deriving(Bits, Eq, FShow);
 
 function PTEException pteExc(Exception exception);
     PTEException ret;
     ret.exception = exception;
-    ret.tval2Code = 0;
     return ret;
 endfunction
 
@@ -532,6 +530,7 @@ typedef struct {
     Bit#(44) basePPN; // ppn of root page table
     Bit#(1) globalCapLoadGenU;
     Bit#(1) globalCapLoadGenS;
+    Bool yrgEnabled;
 `ifdef SECURITY
     // sanctum page walk check
     Bit#(64) sanctum_evbase;
@@ -559,7 +558,8 @@ instance DefaultValue#(VMInfo);
         userAccessibleByS: False,
         basePPN: 0,
         globalCapLoadGenU: 0,
-        globalCapLoadGenS: 0
+        globalCapLoadGenS: 0,
+        yrgEnabled: False
 `ifdef SECURITY
         , sanctum_evbase:   maxBound,
         sanctum_evmask:     0,

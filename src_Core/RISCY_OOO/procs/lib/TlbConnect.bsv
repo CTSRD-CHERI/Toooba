@@ -55,13 +55,14 @@ module mkTlbConnect#(ITlbToParent i, DTlbToParent d, L2TlbToChildren l2)(Empty);
         L2TlbRsToC r <- toGet(l2.rsToC).get;
         d.ldTransRsFromP.enq(DTlbTransRsFromP {
             entry: r.entry,
+            accessFault: r.accessFault,
             id: id
         });
     endrule
 
     rule sendRsToITlb(l2.rsToC.first.child == I);
         L2TlbRsToC r <- toGet(l2.rsToC).get;
-        i.rsFromP.enq(ITlbRsFromP {entry: r.entry});
+        i.rsFromP.enq(ITlbRsFromP {entry: r.entry, accessFault: r.accessFault});
     endrule
 
     mkConnection(d.flush.request, l2.dTlbReqFlush);

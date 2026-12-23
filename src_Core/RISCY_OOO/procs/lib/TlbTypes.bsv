@@ -34,7 +34,10 @@ typedef struct{
     Bool  capStore;
     Bool  potentialCapLoad;
 } TlbReq deriving(Eq, Bits, FShow);
-typedef Tuple3#(Addr, Maybe#(PTEException), Bool) TlbResp;
+typedef enum { CapLoadClear, CapLoadPreserve, CapLoadTrap } CapLoadMode
+    deriving(Bits, Eq, FShow);
+
+typedef Tuple3#(Addr, Maybe#(PTEException), CapLoadMode) TlbResp;
 
 // non-blocking DTLB
 typedef `DTLB_REQ_NUM DTlbReqNum;
@@ -68,10 +71,12 @@ typedef struct {
 } PTEType deriving (Bits, Eq, FShow);
 
 typedef struct {
-    Bit #(3) reserved_hi;
-    Bool cw;
-    Bool crg;
-    Bit#(5) reserved_lo;
+    Bit#(5) reserved_hi; // PTE[63:59]
+    Bool yd; // Y when generation checking is disabled
+    Bool yw;
+    Bool yrg;
+    Bool yr;
+    Bit#(1) reserved_lo; // PTE[54]
 } PTEUpperType deriving (Bits, Eq, FShow);
 
 typedef struct {
@@ -98,7 +103,7 @@ function Vpn getVpn(Addr addr) = addr[38:12];
 function PageOffset getPageOffset(Addr addr) = truncate(addr);
 
 // All the upper bits should be equal for a valid SV39 virtual address.
-function Bool validVirtualAddress(Addr addr) =  (addr[63:39] == {addr[39],addr[63:40]});
+function Bool validVirtualAddress(Addr addr) =  (addr[63:39] == signExtend(addr[38]));
 
 function Addr getPTBaseAddr(Ppn basePpn);
     PageOffset offset = 0;
@@ -140,10 +145,11 @@ function Bool isLeafPTE(PTEType t);
     return t.executable || t.readable || t.writable;
 endfunction
 
-function Bool isMalformedPTE(PTEType t, PTEUpperType ut);
+function Bool isMalformedPTE(PTEType t, PTEUpperType ut, Bool yrgEnabled);
     Bool fault = False;
     // check PTE itself is well-formed or not
-    if(ut.reserved_hi != 0 || ut.reserved_lo != 0) begin
+    if (ut.reserved_hi != 0 || ut.reserved_lo != 0 ||
+        (!yrgEnabled && (ut.yw || ut.yrg || ut.yr))) begin
         fault = True; // reserved-zero bits are set
     end
     if(t.writable && !t.readable) begin
@@ -154,7 +160,7 @@ function Bool isMalformedPTE(PTEType t, PTEUpperType ut);
         if (t.user || t.dirty || t.accessed) begin
             fault = True; // These bits are reserved for non-leaves
         end
-        if (ut.cw || ut.crg) begin
+        if (ut.yd || ut.yw || ut.yrg || ut.yr) begin
             fault = True; // These bits are reserved for non-leaves
         end
     end
@@ -206,108 +212,56 @@ typedef enum {
 typedef struct {
     Bool allowed;
     PTEException excCode; // Only defined if !allowed
-    Bool allowCap; // Whether we can load caps
-} TlbPermissionCheck deriving(Bits, Eq, FShow);
+    CapLoadMode capLoadMode;
+} TlbPermissionCheck deriving (Bits, Eq, FShow);
 
 function TlbPermissionCheck hasVMPermission(
     VMInfo vm_info,
-    PTEType pte_type, PTEUpperType pte_upper_type,
-     Ppn ppn, PageWalkLevel level,
+    PTEType pte, PTEUpperType rvy,
+    Ppn ppn, PageWalkLevel level,
     TlbAccessType access,
     Bool capStore, Bool potentialCapLoad
 );
-    // try to find any page fault
-    Bool fault = False;
+    Bool userOK = pte.user ?
+                  (vm_info.prv != prvS || (access != InstFetch && vm_info.userAccessibleByS)) :
+                  vm_info.prv != prvU;
+    Exception pageFault = case (access)
+        InstFetch: excInstPageFault;
+        DataLoad: excLoadPageFault;
+        DataStore: excStorePageFault;
+    endcase;
 
-    // check if we are still in sv39
-    if(!vm_info.sv39) begin
-        fault = True;
-    end
+    Bool valid = vm_info.sv39 && userOK && isPpnAligned(ppn, level) &&
+                 !isMalformedPTE(pte, rvy, vm_info.yrgEnabled);
+    Bool ordinaryPermission = pte.accessed && (case (access)
+        InstFetch: pte.executable;
+        DataLoad: pte.readable || (pte.executable && vm_info.exeReadable);
+        DataStore: pte.readable && pte.writable && pte.dirty;
+    endcase);
 
-    if(isMalformedPTE(pte_type, pte_upper_type)) begin
-        fault = True;
-    end
-    if(!isPpnAligned(ppn, level)) begin
-        fault = True; // unaligned super page
-    end
+    Bool tagWrite = access == DataStore && capStore;
+    Bool tagWriteAllowed = vm_info.yrgEnabled ? rvy.yw : rvy.yd;
+    // Sail's TestRIG profile disables hardware dirty-bit updates.
+    Bool needsYD = tagWrite && vm_info.yrgEnabled && !rvy.yd;
 
-    // check permission related to user page
-    if(pte_type.user) begin
-        // S mode may not access user page. We need to consider mstatus.sum
-        // bit. XXX Spike will raise page fault in case S-mode inst-fetch even
-        // when mstatus.sum is set. We follow spike here.
-        if (vm_info.prv == prvS &&
-            (access == InstFetch || !vm_info.userAccessibleByS)) begin
-            fault = True;
+    CapLoadMode loadMode = CapLoadPreserve;
+    if (potentialCapLoad) begin
+        if (!vm_info.yrgEnabled) begin
+            loadMode = rvy.yd ? CapLoadPreserve : CapLoadClear;
+        end else if (!rvy.yr) begin
+            loadMode = rvy.yrg ? CapLoadPreserve : CapLoadClear;
+        end else begin
+            Bit#(1) generation = pte.user ? vm_info.globalCapLoadGenU : vm_info.globalCapLoadGenS;
+            if (pack(rvy.yrg) != generation) loadMode = CapLoadTrap;
         end
     end
-    else begin
-        // U mode cannot access non-user page
-        if(vm_info.prv == prvU) begin
-            fault = True;
-        end
-    end
 
-    Exception excCode = excLoadPageFault; // Unused default.  Just choose one valid option.
-
-    Bool cheriFault = False;
-
-    // check execute/read/write permission
-    case(access)
-        InstFetch: begin
-            excCode = excLoadPageFault;
-            if(!pte_type.executable) begin
-                fault = True;
-            end
-        end
-        DataLoad: begin
-            excCode = excLoadPageFault;
-            // need to consider mstatus.mxr bit
-            if (!pte_type.readable &&
-                !(pte_type.executable && vm_info.exeReadable)) begin
-                fault = True;
-            end
-            if (potentialCapLoad) begin
-                // perform generation check
-                if ((pte_type.user && pte_upper_type.cw)
-                       && (vm_info.globalCapLoadGenU != pack(pte_upper_type.crg)))
-                begin
-                    cheriFault = True;
-                end
-            end
-        end
-        DataStore: begin
-            excCode = excStorePageFault;
-            // store requires page to be both readable and writable
-            if(!(pte_type.readable && pte_type.writable)) begin
-                fault = True;
-            end
-            else
-            if(capStore && !pte_upper_type.cw)
-            begin
-                cheriFault = True;
-            end
-        end
-    endcase
-
-    TlbPermissionCheck ret = TlbPermissionCheck {
-        allowed:  !fault && !cheriFault,
-        excCode:  PTEException{exception: excCode
-        , tval2Code: fault && cheriFault ? 2 : cheriFault ? 1 : 0
-        },
-        allowCap: pte_upper_type.cw
+    // The capability write-permission check precedes the ordinary R/W/A/D
+    // checks. A required YD update is checked after ordinary permissions.
+    Bool tagWriteFault = valid && tagWrite && (!tagWriteAllowed || (ordinaryPermission && needsYD));
+    return TlbPermissionCheck {
+        allowed: valid && ordinaryPermission && !tagWriteFault,
+        excCode: pteExc(tagWriteFault ? excCHERIStorePageFault : pageFault),
+        capLoadMode: loadMode
     };
-
-    if (!fault) begin
-        if(access == DataStore && !pte_type.dirty) begin
-            ret.allowed = False;
-            ret.excCode.exception = excStorePageFault;
-        end
-        if(!pte_type.accessed) begin
-            ret.allowed = False;
-            ret.excCode.exception = access == DataStore ? excStorePageFault : excLoadPageFault;
-        end
-    end
-
-    return ret;
 endfunction

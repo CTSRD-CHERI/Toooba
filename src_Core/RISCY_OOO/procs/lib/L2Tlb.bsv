@@ -50,6 +50,9 @@ import Fifos::*;
 import Cntrs::*;
 import SafeCounter::*;
 import CacheUtils::*;
+`ifndef RVFI_DII
+import SoC_Map::*;
+`endif
 import SetAssocTlb::*;
 import L2SetAssocTlb::*;
 import TranslationCache::*;
@@ -97,6 +100,7 @@ typedef struct {
 typedef struct {
     TlbChild child;
     Maybe#(TlbEntry) entry;
+    Bool accessFault;
 } L2TlbRsToC deriving(Bits, Eq, FShow);
 
 interface L2TlbToChildren;
@@ -197,7 +201,7 @@ module mkL2Tlb(L2Tlb::L2Tlb);
     // They cannot fire together, because page walk may udpate tlb and tlb req
     // may request tlb.
 
-    let pendValid_transCacheResp = getVEhrPort(pendValid, 0); // assert
+    let pendValid_transCacheResp = getVEhrPort(pendValid, 0);
     let pendValid_tlbResp = getVEhrPort(pendValid, 0);
     let pendValid_pageWalk = getVEhrPort(pendValid, 0);
     let pendValid_tlbReq = getVEhrPort(pendValid, 1);
@@ -373,7 +377,8 @@ module mkL2Tlb(L2Tlb::L2Tlb);
             // resp to child
             rsToCQ.enq(L2TlbRsToC {
                 child: cRq.child,
-                entry: Valid (entry)
+                entry: Valid (entry),
+                accessFault: False
             });
             // req is done
             pendValid_tlbResp[idx] <= False;
@@ -395,7 +400,8 @@ module mkL2Tlb(L2Tlb::L2Tlb);
             // resp with invalid entry
             rsToCQ.enq(L2TlbRsToC {
                 child: cRq.child,
-                entry: Invalid
+                entry: Invalid,
+                accessFault: False
             });
             // deq 4KB TLB array
             tlb4KB.deqResp(Invalid);
@@ -478,6 +484,17 @@ module mkL2Tlb(L2Tlb::L2Tlb);
         return find(samePTE, idxVec);
     endfunction
 
+    function Bool pteInMemory(Addr addr);
+`ifdef RVFI_DII
+        // Page-table reads use the same TestRIG memory window as data accesses.
+        return addr >= 'h80000000 && addr < 'h80800000;
+`else
+        let base = soc_map_struct.main_mem_addr_base;
+        let size = soc_map_struct.main_mem_addr_size;
+        return addr >= base && addr < base + size;
+`endif
+    endfunction
+
     rule doTranslationCacheResp(transCacheReqQ.notEmpty);
         // get req in trans cache
         transCacheReqQ.deq;
@@ -511,8 +528,18 @@ module mkL2Tlb(L2Tlb::L2Tlb);
         pendEnclave[idx] <= isEnclave;
 `endif
         doAssert(pendWait_transCacheResp[idx] == None, "cannot be waiting");
-        // don't req memory if someone else is also doing the same page walk.
-        if(otherReqSamePTE(idx, pteAddr, readVReg(pendWait_transCacheResp)) matches tagged Valid .i) begin
+        if (!pteInMemory(pteAddr)) begin
+            rsToCQ.enq(L2TlbRsToC {
+                child: cRq.child,
+                entry: Invalid,
+                accessFault: True
+            });
+            pendValid_transCacheResp[idx] <= False;
+`ifdef PERF_COUNT
+            incrMissLat(cRq.child, idx);
+`endif
+        end
+        else if(otherReqSamePTE(idx, pteAddr, readVReg(pendWait_transCacheResp)) matches tagged Valid .i) begin
             // peer entry has already requested, so don't send
             // duplicate req
             pendWait_transCacheResp[idx] <= WaitPeer (i);
@@ -578,12 +605,13 @@ module mkL2Tlb(L2Tlb::L2Tlb);
         end
 
         // handle page fault
-        function Action pageFault(String reason);
+        function Action walkFault(String reason, Bool accessFault);
         action
             // resp with invalid entry
             rsToCQ.enq(L2TlbRsToC {
                 child: cRq.child,
-                entry: Invalid
+                entry: Invalid,
+                accessFault: accessFault
             });
             // req is done
             pendValid_pageWalk[idx] <= False;
@@ -626,24 +654,24 @@ module mkL2Tlb(L2Tlb::L2Tlb);
 
         if(!vm_info.sv39) begin
             // no longer in sv39 mode -> page fault
-            pageFault("Not in sv39");
+            walkFault("Not in sv39", False);
         end
         else if(!pte.valid) begin
             // invalid pte -> fault
-            pageFault("invalid page");
+            walkFault("invalid page", False);
         end
-        else if(isMalformedPTE(pte.pteType, pte.pteUpperType)) begin
-            pageFault("malformed PTE");
+        else if(isMalformedPTE(pte.pteType, pte.pteUpperType, vm_info.yrgEnabled)) begin
+            walkFault("malformed PTE", False);
         end
 `ifdef SECURITY
         // TODO: raise page fault or access fault?
         else if((newPTBase & parmask) == parbase) begin
             // access falls into protected address range (that I don't have permission) -> fault
-            pageFault("SANCTUM protected address range");
+            walkFault("SANCTUM protected address range", False);
         end
         else if((getAddrRegions(newPTBase, leafPTE, walkLevel) & mrbm) == 0) begin
             // access falls outiside regions belong to me -> fault
-            pageFault("SANCTUM protected address range");
+            walkFault("SANCTUM protected address range", False);
         end
 `endif
         else begin
@@ -652,7 +680,10 @@ module mkL2Tlb(L2Tlb::L2Tlb);
                 // non-leaf page
                 if(walkLevel == 0) begin
                     // page walk end with non-leaf page -> fault
-                    pageFault("non-leaf page at end");
+                    walkFault("non-leaf page at end", False);
+                end
+                else if (!pteInMemory(newPTEAddr)) begin
+                    walkFault("inaccessible PTE", True);
                 end
                 else begin
                     // continue page walk, check if other req is doing the same
@@ -678,7 +709,7 @@ module mkL2Tlb(L2Tlb::L2Tlb);
             end
             else if (! isPpnAligned (pte.ppn, walkLevel)) begin
                // Leaf page, but PPN is not aligne
-               pageFault("PPN is not aligned");
+               walkFault("PPN is not aligned", False);
             end
             else begin
                 // leaf page, get new entry
@@ -695,7 +726,8 @@ module mkL2Tlb(L2Tlb::L2Tlb);
                 // resp child
                 rsToCQ.enq(L2TlbRsToC {
                     child: cRq.child,
-                    entry: Valid (entry)
+                    entry: Valid (entry),
+                    accessFault: False
                 });
 `ifdef PERFORMANCE_MONITORING
                 // page table walks are counted as accesses

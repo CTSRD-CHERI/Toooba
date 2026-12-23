@@ -189,7 +189,7 @@ module mkDTlbSynth(DTlbSynth);
                         default: False;
                     endcase),
             capStore: x.capStore,
-            potentialCapLoad: x.allowCapLoad
+            potentialCapLoad: x.allowCapLoad && (x.mem_func == Ld || x.mem_func == Lr || x.mem_func == Amo)
         };
     endfunction
     let m <- mkDTlb(getTlbReq);
@@ -671,7 +671,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         dTlb.deqProcResp;
         let dTlbResp = dTlb.procResp;
         let x = dTlbResp.inst;
-        let {paddr, expCause, allowCapPTE} = dTlbResp.resp;
+        let {paddr, expCause, capLoadMode} = dTlbResp.resp;
         Maybe#(Trap) cause = Invalid;
         if (expCause matches tagged Valid .c) begin
             cause = Valid(PTEException(c));
@@ -725,6 +725,12 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
                     cause = Valid(Exception(excStoreAccessFault));
                 end
             endcase
+        end
+
+        // Sail's conservative generation check traps after access checks,
+        // including for an untagged memory value.
+        if (!isValid(cause) && capLoadMode == CapLoadTrap) begin
+            cause = Valid(Exception(excCHERILoadPageFault));
         end
 
         // update ROB (access at commit and non-mmio st done can only be true
@@ -787,7 +793,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
 `endif
         // update LSQ
         CapLoadPermissions capLoadPerms = CapLoadPermissions {
-            allowTag: x.allowCapLoad && allowCapPTE,
+            allowTag: x.allowCapLoad && capLoadMode == CapLoadPreserve,
             allowLoadGlobal: getHardPerms(x.vaddr).permitElevateLevel,
             rvyLoadMutable: x.rvyLoadMutable
         };

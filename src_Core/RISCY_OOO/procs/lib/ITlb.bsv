@@ -68,6 +68,7 @@ typedef struct {
     // may get page fault: i.e. hit invalid page or
     // get non-leaf page at last-level page table
     Maybe#(TlbEntry) entry;
+    Bool accessFault;
 } ITlbRsFromP deriving(Bits, Eq, FShow);
 
 interface ITlbToParent;
@@ -202,7 +203,7 @@ module mkITlb(ITlb::ITlb);
                 // fill TLB and resp to proc
                 tlb.addEntry(en);
                 let trans_addr = translate(vaddr, en.ppn, en.level);
-                hitQ.enq(tuple3(trans_addr, Invalid, False));
+                hitQ.enq(tuple3(trans_addr, Invalid, CapLoadClear));
                 if(verbose) begin
                     $display("ITLB %m refill: ", fshow(vaddr),
                              " ; ", fshow(trans_addr));
@@ -210,16 +211,16 @@ module mkITlb(ITlb::ITlb);
             end
             else begin
                 // page fault
-                hitQ.enq(tuple3(?, Valid (pteExc(excInstPageFault)), False));
+                hitQ.enq(tuple3(?, Valid (pteExc(excInstPageFault)), CapLoadClear));
                 if(verbose) begin
                     $display("ITLB %m refill no permission: ", fshow(vaddr));
                 end
             end
         end
         else begin
-            // page fault
-            hitQ.enq(tuple3(?, Valid (pteExc(excInstPageFault)), False));
-            if(verbose) $display("ITLB %m refill page fault: ", fshow(vaddr));
+            let fault = pRs.accessFault ? excInstAccessFault : excInstPageFault;
+            hitQ.enq(tuple3(?, Valid (pteExc(fault)), CapLoadClear));
+            if(verbose) $display("ITLB %m refill walk fault: ", fshow(vaddr));
         end
         // miss resolved
         miss <= Invalid;
@@ -303,7 +304,7 @@ module mkITlb(ITlb::ITlb);
                 if (vm_info.sv39) begin
                     let vpn = getVpn(vaddr);
                     let trans_result = tlb.translate(vpn, vm_info.asid);
-                    if (!validVirtualAddress(vaddr)) hitQ.enq(tuple3(?, Valid (pteExc(excInstPageFault)), False));
+                    if (!validVirtualAddress(vaddr)) hitQ.enq(tuple3(?, Valid (pteExc(excInstPageFault)), CapLoadClear));
                     else if (trans_result.hit) begin
                         // TLB hit
                         let entry = trans_result.entry;
@@ -322,7 +323,7 @@ module mkITlb(ITlb::ITlb);
                             Addr trans_addr = translate(
                                 vaddr, entry.ppn, entry.level
                             );
-                            hitQ.enq(tuple3(trans_addr, Invalid, False));
+                            hitQ.enq(tuple3(trans_addr, Invalid, CapLoadClear));
                             if(verbose) begin
                                 $display("ITLB %m req (hit): ", fshow(vaddr),
                                          " ; ", fshow(trans_result));
@@ -330,7 +331,7 @@ module mkITlb(ITlb::ITlb);
                         end
                         else begin
                             // page fault
-                            hitQ.enq(tuple3(?, Valid (pteExc(excInstPageFault)), False));
+                            hitQ.enq(tuple3(?, Valid (pteExc(excInstPageFault)), CapLoadClear));
                             if(verbose) begin
                                 $display("ITLB %m req no permission: ",
                                          fshow(vaddr));
@@ -354,7 +355,7 @@ module mkITlb(ITlb::ITlb);
                 end
                 else begin
                     // bare mode, no translation
-                    hitQ.enq(tuple3(vaddr, Invalid, False));
+                    hitQ.enq(tuple3(vaddr, Invalid, CapLoadClear));
                     if (verbose) $display("ITLB %m req (bare): ", fshow(vaddr));
                 end
 
