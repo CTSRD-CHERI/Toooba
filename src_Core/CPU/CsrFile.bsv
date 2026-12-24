@@ -1273,14 +1273,17 @@ module mkCsrFile #(Data hartid)(CsrFile);
     endmethod
 
     method ActionValue#(RET_Updates) mret;
-        prv_reg <= prev_prv_vec[prvM];
+        let return_prv = prev_prv_vec[prvM];
+        let return_mprv = return_prv == prvM ? mprv_reg : 0;
+        prv_reg <= return_prv;
+        mprv_reg <= return_mprv;
         prev_prv_vec[prvM] <= prvU;
         ie_vec[prvM] <= prev_ie_vec[prvM];
         prev_ie_vec[prvM] <= 1;
 
         Data mstatus_val = fn_mstatus_val(sxl_reg, uxl_reg, yrg_status,
                                           tsr_reg, tw_reg,  tvm_reg,
-                                          mxr_reg, sum_reg, mprv_reg,
+                                          mxr_reg, sum_reg, return_mprv,
                                           xs_reg,  fs_reg,
                                           /* mpp */ prvU,
                                           spp_reg,
@@ -1292,7 +1295,7 @@ module mkCsrFile #(Data hartid)(CsrFile);
                                           ie_vec [prvU]);
         return RET_Updates {new_pcc: cast(setKind(mepcc_reg[0], getKind(mepcc_reg[0]) == SENTRY ? UNSEALED : getKind(mepcc_reg[0])))
 `ifdef INCLUDE_TANDEM_VERIF
-                            , prv:    prev_prv_vec[prvM],
+                            , prv:    return_prv,
                             status: mstatus_val
 `endif
                             };
@@ -1300,6 +1303,8 @@ module mkCsrFile #(Data hartid)(CsrFile);
 
     method ActionValue#(RET_Updates) sret;
         prv_reg <= prev_prv_vec[prvS];
+        // SRET always returns below M-mode.
+        mprv_reg <= 0;
         prev_prv_vec[prvS] <= prvU;
         ie_vec[prvS] <= prev_ie_vec[prvS];
         prev_ie_vec[prvS] <= 1;
@@ -1307,7 +1312,7 @@ module mkCsrFile #(Data hartid)(CsrFile);
         // For Tandem Verification, we return the full underlying MSTATUS register
         Data mstatus_val = fn_mstatus_val(sxl_reg, uxl_reg, yrg_status,
                                           tsr_reg, tw_reg,  tvm_reg,
-                                          mxr_reg, sum_reg, mprv_reg,
+                                          mxr_reg, sum_reg, 0,
                                           xs_reg,  fs_reg,
                                           mpp_reg,
                                           /* spp_reg */ prvU [0],
@@ -1358,7 +1363,7 @@ module mkCsrFile #(Data hartid)(CsrFile);
     endmethod
 
     method VMInfo vmD;
-        // for load/store, need to consider MPRV
+        // When MPRV is set, data accesses use MPP. Returns below M-mode clear MPRV.
         Bit#(2) prv = (mprv_reg == 1) ? prev_prv_vec[prvM] : prv_reg;
         return VMInfo {
             prv: prv,
