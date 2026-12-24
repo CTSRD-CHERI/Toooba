@@ -461,6 +461,7 @@ function Maybe#(Trap) checkForException(
 ); // regs needed to check if x0 is a src
     Maybe#(Trap) exception = Invalid;
     let prv = csrState.prv;
+    Bool has_asr = getHardPerms(pcc).accessSysRegs;
 
     if(dInst.iType == Ecall) begin
         exception = Valid (Exception (case(prv)
@@ -474,22 +475,13 @@ function Maybe#(Trap) checkForException(
         exception = Valid (Exception (excBreakpoint));
     end
     else if(dInst.iType == Mret) begin
-        if(prv < prvM) begin
+        if(prv < prvM || !has_asr) begin
             exception = Valid (Exception (excIllegalInst));
-        end
-        else if (!getHardPerms(pcc).accessSysRegs) begin
-            exception = Valid (CapException (CSR_XCapCause {cheri_exc_reg: {1'b1, pack(scrAddrPCC)}, cheri_check_type: cheriCheckFetch, cheri_exc_code: cheriExcPermitASRViolation}));
         end
     end
     else if(dInst.iType == Sret) begin
-        if(prv < prvS) begin
+        if(prv < prvS || (prv == prvS && csrState.trapSret) || !has_asr) begin
             exception = Valid (Exception (excIllegalInst));
-        end
-        else if(prv == prvS && csrState.trapSret) begin
-            exception = Valid (Exception (excIllegalInst));
-        end
-        else if (!getHardPerms(pcc).accessSysRegs) begin
-            exception = Valid (CapException (CSR_XCapCause {cheri_exc_reg: {1'b1, pack(scrAddrPCC)}, cheri_check_type: cheriCheckFetch, cheri_exc_code: cheriExcPermitASRViolation}));
         end
     end
     else if(dInst.iType == SFence) begin
@@ -498,15 +490,10 @@ function Maybe#(Trap) checkForException(
         end
     end
     else if(dInst.iType == Csr) begin
-        let csr = pack(fromMaybe(csrAddrNone, dInst.csr));
+        let csr_idx = fromMaybe(csrAddrNone, dInst.csr);
+        let csr = pack(csr_idx);
         Bool csr_has_priv = (prv >= csr[9:8]);
-        if(!csr_has_priv) begin
-            exception = Valid (Exception (excIllegalInst));
-        end
-        else if(prv == prvS && csrState.trapVM &&
-                validValue(dInst.csr) == csrAddrSATP) begin
-            exception = Valid (Exception (excIllegalInst));
-        end
+        Bool trap_satp = prv == prvS && csrState.trapVM && csr_idx == csrAddrSATP;
         let rs1 = case (regs.src2) matches
                      tagged Valid (tagged Gpr .r) : r;
                      default: 0;
@@ -518,36 +505,22 @@ function Maybe#(Trap) checkForException(
         Bool writes_csr = ((dInst.execFunc == tagged Alu Csrw) || (rs1 != 0) || (imm != 0));
         Bool read_only  = (csr [11:10] == 2'b11);
         Bool write_deny = (writes_csr && read_only);
-        Bool asr_allow = getHardPerms(pcc).accessSysRegs
-                      || ((pack(csrAddrHPMCOUNTER3) <= csr) && (csr <= pack(csrAddrHPMCOUNTER31)) && !writes_csr)
-                      || (csr == pack(csrAddrFFLAGS))
-                      || (csr == pack(csrAddrFRM))
-                      || (csr == pack(csrAddrFCSR))
-                      || (csr == pack(csrAddrCYCLE) && !writes_csr)
-                      || (csr == pack(csrAddrTIME) && !writes_csr)
-                      || (csr == pack(csrAddrINSTRET) && !writes_csr);
-        Bool unimplemented = (csr == pack(csrAddrNone));    // Added by Bluespec
-        if (write_deny || !csr_has_priv || unimplemented) begin
+        Bool asr_deny = !has_asr && csr[9:8] != prvU;
+        if (write_deny || !csr_has_priv || trap_satp || csr_idx == csrAddrNone || asr_deny) begin
             exception = Valid (Exception (excIllegalInst));
-        end else if (!asr_allow) begin
-            exception = Valid (CapException (CSR_XCapCause {cheri_exc_reg: {1'b1, pack(scrAddrPCC)}, cheri_check_type: cheriCheckFetch, cheri_exc_code: cheriExcPermitASRViolation}));
         end
     end
     else if(dInst.scr matches tagged Valid .scr) begin
-        Bool scr_has_priv = (prv >= pack(scr)[4:3]);
+        let scr_priv = pack(scr)[4:3];
+        Bool scr_has_priv = (prv >= scr_priv);
         Bool unimplemented = (scr == scrAddrNone);
         Bool writes_scr = dInst.iType == Scr;
         Bool read_only  = (scr == scrAddrPCC);
         Bool write_deny = (writes_scr && read_only);
-        Bool threadId = isThreadIdScr(scr);
-        Bool asr_allow = getHardPerms(pcc).accessSysRegs
-                    || scr == scrAddrDDC
-                    || scr == scrAddrPCC
-                    || (threadId && !writes_scr);
-        if(!scr_has_priv || unimplemented || write_deny || (threadId && !asr_allow)) begin
+        // Thread-ID reads are exempt from ASR at all privilege levels.
+        Bool requires_asr = isThreadIdScr(scr) ? writes_scr : scr_priv != prvU;
+        if(!scr_has_priv || unimplemented || write_deny || (!has_asr && requires_asr)) begin
             exception = Valid (Exception (excIllegalInst));
-        end else if (!asr_allow) begin
-            exception = Valid (CapException (CSR_XCapCause {cheri_exc_reg: {1'b1, pack(scrAddrPCC)}, cheri_check_type: cheriCheckFetch, cheri_exc_code: cheriExcPermitASRViolation}));
         end
     end
     else if(dInst.iType == Fpu) begin
