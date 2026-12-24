@@ -38,10 +38,12 @@ compile: build_dir/Top_HW_Side.bo | build_dir
 # Compile and link Bluesim intermediate files into a Bluesim executable
 
 SIM_EXE_FILE = exe_HW_sim
+BLUESIM_SIM_DIR = build_dir/bluesim
+BLUESIM_OPT ?= -O2
 
 BSC_C_FLAGS += \
 	-Xl -v \
-	-Xc -O1 -Xc++ -O1 \
+	-Xc $(BLUESIM_OPT) -Xc++ $(BLUESIM_OPT)
 
 # socket_packet_utils.c is only necessary if RVFI_DII is defined, as it's the bridge that allows 
 # RVFI injection/trace retrieval, but we can compile+link it no matter what.
@@ -52,8 +54,17 @@ BSC_C_FLAGS += \
 .PHONY: simulator
 simulator: build_dir/Top_HW_Side.bo
 	@echo "INFO: linking bsc-compiled objects into Bluesim executable"
+	@mkdir -p $(BLUESIM_SIM_DIR)
+	@# Bluesim reuses generated objects even when the C/C++ flags change.
+	@printf '%s\n' $(BSC_C_FLAGS) > $(BLUESIM_SIM_DIR)/link-flags.tmp
+	@if ! cmp -s $(BLUESIM_SIM_DIR)/link-flags.tmp $(BLUESIM_SIM_DIR)/link-flags; then \
+		rm -f $(BLUESIM_SIM_DIR)/*.o && \
+		mv $(BLUESIM_SIM_DIR)/link-flags.tmp $(BLUESIM_SIM_DIR)/link-flags; \
+	else \
+		rm -f $(BLUESIM_SIM_DIR)/link-flags.tmp; \
+	fi
 	bsc -sim -parallel-sim-link 8 +RTS -K128M -RTS \
-		$(TMP_DIRS) \
+		-bdir build_dir -simdir $(BLUESIM_SIM_DIR) -info-dir build_dir \
 		-e $(TOPMODULE) -o ./$(SIM_EXE_FILE) \
 		$(BSC_C_FLAGS) \
 		$(REPO)/src_Verifier/BSV-RVFI-DII/SocketPacketUtils/socket_packet_utils.c \
