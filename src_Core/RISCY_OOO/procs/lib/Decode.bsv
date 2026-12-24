@@ -189,7 +189,8 @@ function Maybe#(MemInst) decodeMemInst(Instruction inst, Bool cap_mode, RiscVISA
         rl = unpack(inst[ 25 ]);
     end
 
-    if (illegalInst) begin
+    // RVY reserves memory encodings with a zero base register in capability mode.
+    if (illegalInst || (cap_mode && inst[19:15] == 0)) begin
         return tagged Invalid;
     end else begin
         return tagged Valid ( MemInst{
