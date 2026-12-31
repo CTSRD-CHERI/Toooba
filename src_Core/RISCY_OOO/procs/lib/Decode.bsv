@@ -902,6 +902,34 @@ function DecodeResult decode(Instruction inst, Bool cap_mode);
             dInst.imm  = Invalid;
             dInst.csr  = Invalid;
             case (funct3)
+                3'b010: begin
+                    IType cboType = case (inst[31:20])
+`ifndef SELF_INV_CACHE
+                        12'h000: CboInval;
+                        12'h001: CboClean;
+                        12'h002: CboFlush;
+`endif
+                        12'h004: CboZero;
+                        default: Unsupported;
+                    endcase;
+                    if (rd == 0 && cboType != Unsupported && (!cap_mode || rs1 != 0)) begin
+                        legalInst = True;
+                        dInst.iType = cboType;
+                        dInst.execFunc = tagged Mem (MemInst {
+                            mem_func: cboType == CboZero ? CboZero : CboFlush,
+                            amo_func: None,
+                            unsignedLd: False,
+                            byteOrTagEn: DataMemAccess(replicate(False)),
+                            aq: True,
+                            rl: True,
+                            reg_bounds: cap_mode
+                        });
+                        regs.src1 = Valid(tagged Gpr rs1);
+                        dInst.imm = Valid(0);
+                        dInst.capChecks = memCapChecks(cap_mode);
+                        dInst.capChecks.cbo_any_byte = cboType == CboClean || cboType == CboFlush;
+                    end
+                end
                 fnFENCEI: begin
                     legalInst = True;
                     dInst.iType = FenceI;

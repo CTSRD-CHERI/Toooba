@@ -289,7 +289,8 @@ typedef enum {
     FenceI, SFence,
     Ecall, Ebreak,
     Sret, Mret, // do not support URET
-    Interrupt // we may turn an inst to an interrupt in implementation
+    Interrupt, // we may turn an inst to an interrupt in implementation
+    CboZero, CboClean, CboFlush, CboInval
 } IType deriving(Bits, Eq, FShow);
 
 typedef enum {
@@ -660,6 +661,7 @@ typedef struct {
 `undef CAP_CHECK_FIELD
 
     Bool check_enable;
+    Bool cbo_any_byte;
     CheckAuthoritySrc check_authority_src;
     CheckLowSrc check_low_src;
     CheckHighSrc check_high_src;

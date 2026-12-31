@@ -511,6 +511,13 @@ module mkCsrFile #(Data hartid)(CsrFile);
         software_int_en_vec[prvM], readOnlyReg(1'b0),
         software_int_en_vec[prvS], readOnlyReg(1'b0)     // only if misa.N: software_int_en_vec[prvU]
     );
+    // CBIE supports trapping (0) and flush (1). CBCFE and CBZE are writable.
+`ifdef SELF_INV_CACHE
+    Data cboEnvcfgMask = 64'h80;
+`else
+    Data cboEnvcfgMask = 64'hb0;
+`endif
+
     // mcounteren
     Reg#(Bit#(32)) mcounteren_data <- mkCsrReg(0);
     Reg#(Data) mcounteren_csr = concatReg2(
@@ -536,8 +543,15 @@ module mkCsrFile #(Data hartid)(CsrFile);
     Reg#(Data) mtval2_csr = concatReg4 (readOnlyReg(44'b0), mtval2_type, readOnlyReg(12'b0), mtval2_cause);
     // Capability cause register
     Reg#(Data) mseccfg_csr <- mkReadOnlyReg(64'b1000);
-    Reg#(Data) menvcfg_csr <- mkReadOnlyReg(64'h1 << 28);
-    Reg#(Data) senvcfg_csr <- mkReadOnlyReg(64'h1 << 28);
+    Reg#(Data) menvcfg_cbo <- mkCsrReg(0);
+    Reg#(Data) menvcfg_csr = addWriteSideEffect(
+        readOnlyReg((64'h1 << 28) | menvcfg_cbo),
+        noAction);
+    Reg#(Data) senvcfg_cbo <- mkCsrReg(0);
+    Reg#(Data) senvcfg_csr = interface Reg;
+        method Data _read = (64'h1 << 28) | senvcfg_cbo;
+        method Action _write(Data x) = senvcfg_cbo._write(x & cboEnvcfgMask);
+    endinterface;
     // mip
     Vector#(4, Reg#(Bit#(1))) external_int_pend_vec = replicate(readOnlyReg(0));
     external_int_pend_vec[prvU] <- mkCsrReg(0);
@@ -1040,6 +1054,7 @@ module mkCsrFile #(Data hartid)(CsrFile);
                                           x [0]);       // ie_vec[prvU]
             csrAddrSIP:        ((sip_csr & (~ sip_sie_warl_mask)) | (x & sip_sie_warl_mask));
             csrAddrSIE:        (x & sip_sie_warl_mask);
+            csrAddrMENVCFG, csrAddrSENVCFG: ((64'h1 << 28) | (x & cboEnvcfgMask));
             csrAddrSCOUNTEREN: { 61'b0, x[2:0]};
             csrAddrSCAUSE:     { x[63], 59'b0, x[3:0] };
             csrAddrSATP:       { x[63], 3'b0, asid,  x [43:0] };

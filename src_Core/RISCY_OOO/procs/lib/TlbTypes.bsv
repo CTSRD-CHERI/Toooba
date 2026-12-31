@@ -31,6 +31,7 @@ import ProcTypes::*;
 typedef struct{
     Addr  addr;
     Bool  write;
+    Bool  cacheManagement; // Check load permissions and report store faults.
     Bool  capStore;
     Bool  potentialCapLoad;
 } TlbReq deriving(Eq, Bits, FShow);

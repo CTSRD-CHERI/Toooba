@@ -296,6 +296,19 @@ module mkRenameStage#(RenameInput inIfc)(RenameStage);
 
         Bool fs_trap = ((mstatus [14:13] == 2'b00) && fpr_access);
 
+        Bool cbo_trap = x.dInst.iType == CboInval && !getHardPerms(x.pc).accessSysRegs;
+        if (csr_state.prv != prvM) begin
+            Data menvcfg = csrf.rd(csrAddrMENVCFG);
+            Data senvcfg = csrf.rd(csrAddrSENVCFG);
+            Data envcfg = csr_state.prv == prvU ? menvcfg & senvcfg : menvcfg;
+            case (x.dInst.iType)
+                CboZero: cbo_trap = envcfg[7] == 0;
+                CboClean, CboFlush: cbo_trap = envcfg[5] == 0;
+                CboInval: cbo_trap = cbo_trap || envcfg[4] == 0;
+                default: cbo_trap = False;
+            endcase
+        end
+
         // Check WFI trap (using a time-out of 0)
         Bit #(32) inst_WFI = 32'h_1050_0073;
         Bit #(1) mstatus_tw = mstatus [21];
@@ -320,7 +333,7 @@ module mkRenameStage#(RenameInput inIfc)(RenameStage);
             // newly found exception
             trap = new_exception;
         end
-        else if (fs_trap || wfi_trap) begin
+        else if (fs_trap || wfi_trap || cbo_trap) begin
             trap = tagged Valid (tagged Exception excIllegalInst);
         end
         return trap;
