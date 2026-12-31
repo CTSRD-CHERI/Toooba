@@ -297,7 +297,7 @@ module mkDTlb#(
                                             en.pteUpperType,
                                             en.ppn,
                                             en.level,
-                                            r.write ? DataStore : DataLoad,
+                                            r.write && !r.cacheManagement ? DataStore : DataLoad,
                                             r.capStore,
                                             r.potentialCapLoad);
             if (permCheck.allowed) begin
@@ -493,7 +493,7 @@ module mkDTlb#(
                                                 entry.pteUpperType,
                                                 entry.ppn,
                                                 entry.level,
-                                                r.write ? DataStore : DataLoad,
+                                                r.write && !r.cacheManagement ? DataStore : DataLoad,
                                                 r.capStore,
                                                 r.potentialCapLoad);
                 $display("Permission check output 2: ", fshow(permCheck));

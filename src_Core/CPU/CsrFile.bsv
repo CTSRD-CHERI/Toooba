@@ -509,6 +509,16 @@ module mkCsrFile #(Data hartid)(CsrFile);
         software_int_en_vec[prvM], readOnlyReg(1'b0),
         software_int_en_vec[prvS], readOnlyReg(1'b0)     // only if misa.N: software_int_en_vec[prvU]
     );
+    // CBIE supports trapping (0) and flush (1). CBCFE and CBZE are writable.
+`ifdef SELF_INV_CACHE
+    Data cboEnvcfgMask = 64'h80;
+`else
+    Data cboEnvcfgMask = 64'hb0;
+`endif
+
+    Reg#(Data) menvcfg_csr <- mkCsrReg(0);
+    Reg#(Data) senvcfg_csr <- mkCsrReg(0);
+
     // mcounteren
     Reg#(Bit#(1)) mcounteren_ir_reg <- mkCsrReg(0);
     Reg#(Bit#(1)) mcounteren_tm_reg <- mkCsrReg(0);
@@ -873,6 +883,7 @@ module mkCsrFile #(Data hartid)(CsrFile);
             csrAddrSSTATUS:    sstatus_csr;
             csrAddrSIE:        sie_csr;
             csrAddrSTVEC:      scrToCsr(stcc_reg); // Only accessed by debugger. CPU accesses decoded into cspecialrw
+            csrAddrSENVCFG:    senvcfg_csr;
             csrAddrSCOUNTEREN: scounteren_csr;
             csrAddrSSCRATCH:   sscratch_csr;
             csrAddrSEPC:       scrToCsr(sepcc_reg[1]); // Only accessed by debugger. CPU accesses decoded into cspecialrw
@@ -888,6 +899,7 @@ module mkCsrFile #(Data hartid)(CsrFile);
             csrAddrMIDELEG:    mideleg_csr;
             csrAddrMIE:        mie_csr;
             csrAddrMTVEC:      scrToCsr(mtcc_reg); // Only accessed by debugger. CPU accesses decoded into cspecialrw
+            csrAddrMENVCFG:    menvcfg_csr;
             csrAddrMCOUNTEREN: mcounteren_csr;
             csrAddrMSCRATCH:   mscratch_csr;
             csrAddrMEPC:       scrToCsr(mepcc_reg[1]); // Only accessed by debugger. CPU accesses decoded into cspecialrw
@@ -998,6 +1010,7 @@ module mkCsrFile #(Data hartid)(CsrFile);
             csrAddrMIDELEG:    { 52'b0, x[11], 1'b0, x[9:8], x[7], 1'b0, x[5:4], x[3], 1'b0, x[1:0]};
             csrAddrMIP:        ((mip_csr & (~ mip_mie_warl_mask)) | (x & mip_mie_warl_mask));
             csrAddrMIE:        (x & mip_mie_warl_mask);
+            csrAddrMENVCFG, csrAddrSENVCFG: x & cboEnvcfgMask;
             csrAddrMCOUNTEREN: { 61'b0, x[2:0]};
             csrAddrMCAUSE:     { x[63], 59'b0, x[3:0] };
 

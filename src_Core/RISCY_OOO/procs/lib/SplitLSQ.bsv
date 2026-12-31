@@ -216,7 +216,7 @@ typedef struct {
     Bool             waitWPResp;
 } LdQEntry deriving (Bits, Eq, FShow);
 
-typedef enum {St, Sc, Amo, Fence} StQMemFunc deriving(Bits, Eq, FShow);
+typedef enum {St, Sc, Amo, Fence, CboZero, CboFlush} StQMemFunc deriving(Bits, Eq, FShow);
 
 // SQ holds St, Sc and Amo. This type is for documentation purpose, it is not
 // really used.
@@ -543,6 +543,8 @@ function StQMemFunc getStQMemFunc(MemFunc f);
         Sc: (Sc);
         Amo: (Amo);
         Fence: (Fence);
+        CboZero: (CboZero);
+        CboFlush: (CboFlush);
         default: ?;
     endcase);
 endfunction
@@ -556,7 +558,7 @@ endfunction
 
 function Bool isStQMemFunc(MemFunc f);
     return (case(f)
-        St, Sc, Amo, Fence: (True);
+        St, Sc, Amo, Fence, CboZero, CboFlush: (True);
         default: (False);
     endcase);
 endfunction
@@ -1755,7 +1757,9 @@ module mkSplitLSQ(SplitLSQ);
             Bool overlap = overlapAddr(pa, shift_be,
                                        st_paddr_issue[i],
                                        DataMemAccess(st_shiftedBE_issue[i]));
-            return valid_older && computed && overlap;
+            // Keep younger loads behind cache-block operations.
+            Bool cacheBlockOp = st_memFunc[i] == CboZero || st_memFunc[i] == CboFlush;
+            return valid_older && (cacheBlockOp || (computed && overlap));
         endfunction
         Vector#(StQSize, Bool) overlapSts = map(isOverlapSt,
                                                 genWith(fromInteger));
@@ -1763,7 +1767,7 @@ module mkSplitLSQ(SplitLSQ);
         if(findYoungestSt(overlapSts) matches tagged Valid .stTag) begin
             // find an overlaping SQ entry, check its type
             case(st_memFunc[stTag])
-                Sc, Amo: begin
+                Sc, Amo, CboZero, CboFlush: begin
                     // cannot forward, stall the load
                     issRes = Stall (StQ);
                     ld_depStQDeq_issue[tag] <= Valid (stTag);

@@ -183,8 +183,9 @@ module mkDTlbSynth(DTlbSynth);
     function TlbReq getTlbReq(MemExeToFinish x);
         return TlbReq {
             addr: getAddr(x.vaddr),
+            cacheManagement: x.mem_func == CboFlush,
             write: (case(x.mem_func)
-                        St, Sc, Amo: True;
+                        St, Sc, Amo, CboZero, CboFlush: True;
                         default: False;
                     endcase),
             capStore: x.capStore,
@@ -620,6 +621,23 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         $display("KONATAS\t%0d\t%0d\t0\tMem3", cur_cycle, x.u_id);
         $fflush;
 `endif
+        Bool cbo = x.mem_func == CboZero || x.mem_func == CboFlush;
+        Addr addr = getAddr(x.vaddr);
+        Addr checkAddr = cbo ? {getLineAddr(addr), 0} : addr;
+        if (cbo) accessByteCount = fromInteger(valueOf(CacheUtils::CLineNumMemDataBytes));
+        let bounds = prepareBoundsCheck(x.rVal1, x.rVal2, almightyCap,
+                                        ddc, checkAddr, accessByteCount, x.cap_checks);
+        // Clean and flush require a nonempty intersection with the authority.
+        // Check its first candidate byte against the end of the intersection.
+        if (x.cap_checks.cbo_any_byte &&& bounds matches tagged Valid .original) begin
+            let check = original;
+            check.check_low = max(check.check_low, check.authority_base);
+            check.authority_top = min(check.authority_top, check.check_high);
+            check.check_high = zeroExtend(check.check_low);
+            check.check_inclusive = False;
+            bounds = Valid(check);
+        end
+
         // go to next stage by sending to TLB
         dTlb.procReq(DTlbReq {
             inst: MemExeToFinish {
@@ -636,8 +654,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
                 capStore: isValidCap(x.rVal2) && x.origBE == DataMemAccess(unpack(~0)),
                 allowCapLoad: getHardPerms(x.rVal1).permitLoadCap && x.origBE == DataMemAccess(unpack(~0)),
                 capException: capChecksMem(x.rVal1, x.rVal2, x.cap_checks, x.mem_func, x.origBE),
-                check: prepareBoundsCheck(x.rVal1, x.rVal2, almightyCap/*ToDo: pcc*/,
-                                          ddc, getAddr(x.vaddr), accessByteCount, x.cap_checks)
+                check: bounds
 `ifdef KONATA
                 , u_id: x.u_id
 `endif
@@ -698,7 +715,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
                 Lr: begin
                     cause = Valid(Exception(excLoadAccessFault));
                 end
-                Sc: begin
+                Sc, CboZero, CboFlush: begin
                     cause = Valid(Exception(excStoreAccessFault));
                 end
             endcase
@@ -707,7 +724,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         // update ROB (access at commit and non-mmio st done can only be true
         // when there is no exceptio)
         Bool isLrScAmo = (case(x.mem_func)
-            Lr, Sc, Amo: True;
+            Lr, Sc, Amo, CboZero, CboFlush: True;
             default: False;
         endcase);
         if (x.check matches tagged Valid .check &&& x.capException matches tagged Invalid) begin
@@ -1324,7 +1341,8 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
     rule doDeqStQ_ScAmo_issue(
         !isValid(lsqDeqSt.fault)
         && !lsqDeqSt.isMMIO
-        && (lsqDeqSt.memFunc == Sc || lsqDeqSt.memFunc == Amo)
+        && (lsqDeqSt.memFunc == Sc || lsqDeqSt.memFunc == Amo ||
+            lsqDeqSt.memFunc == CboZero || lsqDeqSt.memFunc == CboFlush)
         && waitLrScAmoMMIOResp == Invalid
 `ifndef TSO_MM
         && stb.noMatchStQ(lsqDeqSt.paddr, DataMemAccess(lsqDeqSt.shiftedBE))
@@ -1336,9 +1354,15 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         // send to mem
         ProcRq#(DProcReqId) req = ProcRq {
             id: 0, // id does not matter
-            addr: lsqDeqSt.paddr,
+            addr: lsqDeqSt.memFunc == CboFlush ?
+                  {getLineAddr(lsqDeqSt.paddr), 0} : lsqDeqSt.paddr,
             toState: M,
-            op: lsqDeqSt.memFunc == Sc ? Sc : Amo,
+            op: (case (lsqDeqSt.memFunc)
+                Sc: Sc;
+                CboZero: CboZero;
+                CboFlush: CboFlush;
+                default: Amo;
+            endcase),
             // XXX Amo uses **original** data (firstSt.stData is the original
             // data for Amo). AMO doesn't use BE. Sc uses **shifted** BE and
             // data (firstSt.stData is shifted for Sc).
@@ -1415,7 +1439,8 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         );
         if(verbose) $display("[doDeqStQ_ScAmo_deq] ", fshow(lsqDeqSt), "; ", fshow(resp));
         // check
-        doAssert((lsqDeqSt.memFunc == Sc || lsqDeqSt.memFunc == Amo) &&
+        doAssert((lsqDeqSt.memFunc == Sc || lsqDeqSt.memFunc == Amo ||
+            lsqDeqSt.memFunc == CboZero || lsqDeqSt.memFunc == CboFlush) &&
                  !lsqDeqSt.isMMIO, "must be non-MMIO Sc/Amo");
         doAssert(!isValid(lsqDeqSt.fault), "no fault");
         // stats for successful SC
