@@ -57,8 +57,9 @@ function Maybe#(CSR_XCapCause) capChecksMem(CapPipe auth, CapPipe data, CapCheck
     Maybe#(CSR_XCapCause) result = Invalid;
     match {.isLoad, .isStore} = case (mem_func)
         Ld, Lr: tuple2(True, False);
-        St, Sc: tuple2(False, True);
-        Amo:    tuple2(True, True);
+        St, Sc, CboZero: tuple2(False, True);
+        Amo, CboFlush: tuple2(True, True);
+        default: tuple2(False, False);
     endcase;
     Bool storeValidCap = isStore && isValidCap(data) && byteOrTagEn == DataMemAccess(replicate(True));
     if      (!isValidCap(auth) || (toCheck.rvy_cap_memory && !isLegal(auth)))

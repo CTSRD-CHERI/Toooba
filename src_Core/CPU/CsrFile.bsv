@@ -519,6 +519,13 @@ module mkCsrFile #(Data hartid)(CsrFile);
         software_int_en_vec[prvM], readOnlyReg(1'b0),
         software_int_en_vec[prvS], readOnlyReg(1'b0)     // only if misa.N: software_int_en_vec[prvU]
     );
+    // CBIE supports trapping (0) and flush (1). CBCFE and CBZE are writable.
+`ifdef SELF_INV_CACHE
+    Data cboEnvcfgMask = 64'h80;
+`else
+    Data cboEnvcfgMask = 64'hb0;
+`endif
+
     // mcounteren
     Reg#(Bit#(32)) mcounteren_data <- mkCsrReg(0);
     Reg#(Data) mcounteren_csr = concatReg2(
@@ -537,11 +544,16 @@ module mkCsrFile #(Data hartid)(CsrFile);
     // RVY register accesses are enabled in all privilege modes.
     // Fences already order I/O and memory together, and Zicbom is absent.
     Data envcfg_y = 64'h1 << 9;
-    Reg#(Bit#(63)) envcfg_fixed = readOnlyReg(truncateLSB(envcfg_y));
-    Reg#(Bit#(1)) menvcfg_fiom <- mkCsrReg(0);
-    Reg#(Bit#(1)) senvcfg_fiom <- mkCsrReg(0);
-    Reg#(Data) menvcfg_csr = concatReg2(envcfg_fixed, menvcfg_fiom);
-    Reg#(Data) senvcfg_csr = concatReg2(envcfg_fixed, senvcfg_fiom);
+    Reg#(Data) menvcfg_bits <- mkCsrReg(0);
+    Reg#(Data) senvcfg_bits <- mkCsrReg(0);
+    Reg#(Data) menvcfg_csr = interface Reg;
+        method Data _read = envcfg_y | menvcfg_bits;
+        method Action _write(Data x) = menvcfg_bits._write(x & (cboEnvcfgMask | 1));
+    endinterface;
+    Reg#(Data) senvcfg_csr = interface Reg;
+        method Data _read = envcfg_y | senvcfg_bits;
+        method Action _write(Data x) = senvcfg_bits._write(x & (cboEnvcfgMask | 1));
+    endinterface;
     // mip
     Vector#(4, Reg#(Bit#(1))) external_int_pend_vec = replicate(readOnlyReg(0));
     external_int_pend_vec[prvU] <- mkCsrReg(0);
@@ -974,7 +986,7 @@ module mkCsrFile #(Data hartid)(CsrFile);
       Bit #(16) asid   = zeroExtend (x_asid);
       return (
          case (csr)
-            csrAddrMENVCFG, csrAddrSENVCFG: envcfg_y | (x & 1);
+            csrAddrMENVCFG, csrAddrSENVCFG: envcfg_y | (x & (cboEnvcfgMask | 1));
 
             // Machine CSRs
             csrAddrMISA:      {getXLBits, 36'b0, getExtensionBits(isa)};
